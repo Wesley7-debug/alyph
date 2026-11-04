@@ -1,0 +1,136 @@
+// Alyph data model.
+//
+// SQLite is used for zero-config local development. The schema intentionally
+// keeps status fields as strings so it can be moved to PostgreSQL without a
+// migration of native enum types; the API validates values with Zod and the
+// shared package defines the TypeScript unions.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String       @id @default(cuid())
+  email        String       @unique
+  name         String
+  passwordHash String
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  memberships  Membership[]
+}
+
+model Business {
+  id              String           @id @default(cuid())
+  name            String
+  slug            String           @unique
+  timezone        String           @default("UTC")
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  memberships     Membership[]
+  contacts        Contact[]
+  conversations   Conversation[]
+  messages        Message[]
+  templates       Template[]
+  whatsappAccount WhatsAppAccount?
+}
+
+model Membership {
+  id         String   @id @default(cuid())
+  userId     String
+  businessId String
+  role       String   @default("AGENT")
+  createdAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, businessId])
+  @@index([businessId])
+}
+
+model Contact {
+  id            String         @id @default(cuid())
+  businessId    String
+  waId          String
+  name          String
+  email         String?
+  company       String?
+  notes         String?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  business      Business       @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  conversations Conversation[]
+
+  @@unique([businessId, waId])
+  @@index([businessId])
+}
+
+model Conversation {
+  id            String   @id @default(cuid())
+  businessId    String
+  contactId     String
+  status        String   @default("OPEN")
+  unreadCount   Int      @default(0)
+  lastMessageAt DateTime @default(now())
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  business      Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  contact       Contact  @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  messages      Message[]
+
+  @@unique([businessId, contactId])
+  @@index([businessId, status])
+  @@index([businessId, lastMessageAt])
+}
+
+model Message {
+  id             String       @id @default(cuid())
+  conversationId String
+  businessId     String
+  direction      String
+  type           String       @default("text")
+  body           String
+  status         String       @default("QUEUED")
+  waMessageId    String?      @unique
+  error          String?
+  createdAt      DateTime     @default(now())
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  business       Business     @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+  @@index([businessId, createdAt])
+}
+
+model Template {
+  id         String   @id @default(cuid())
+  businessId String
+  name       String
+  category   String   @default("UTILITY")
+  language   String   @default("en_US")
+  body       String
+  status     String   @default("DRAFT")
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@unique([businessId, name, language])
+  @@index([businessId])
+}
+
+model WhatsAppAccount {
+  id            String   @id @default(cuid())
+  businessId    String   @unique
+  phoneNumberId String?  @unique
+  wabaId        String?
+  displayName   String?
+  accessToken   String?
+  verifyToken   String?
+  status        String   @default("DISCONNECTED")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  business      Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+}
