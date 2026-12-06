@@ -2,25 +2,34 @@
   "name": "alyph",
   "version": "0.1.0",
   "private": true,
-  "description": "Alyph — run your business on WhatsApp.",
+  "description": "Alyph — social media management, handled.",
   "workspaces": [
-    "apps/*",
-    "packages/*"
+    "client",
+    "server",
+    "shared"
   ],
   "engines": {
-    "node": ">=20.19"
+    "node": ">=22"
   },
   "scripts": {
-    "dev": "concurrently -k -n api,web -c cyan,green \"npm:dev:api\" \"npm:dev:web\"",
-    "dev:api": "npm run dev -w @alyph/api",
-    "dev:web": "npm run dev -w @alyph/web",
-    "build": "npm run build -w @alyph/api && npm run build -w @alyph/web",
-    "typecheck": "npm run typecheck -w @alyph/api && npm run typecheck -w @alyph/web",
+    "dev": "concurrently -k -n server,client,ngrok -c cyan,green,magenta \"npm:dev:server\" \"npm:dev:client\" \"npm:dev:ngrok\"",
+    "dev:server": "npm run dev -w @alyph/server",
+    "dev:client": "npm run dev -w @alyph/client -- --host 127.0.0.1 --port 5173 --strictPort",
+    "dev:ngrok": "ngrok http http://127.0.0.1:4000",
+    "build": "npm run build -w @alyph/server && npm run build -w @alyph/client",
+    "typecheck": "npm run typecheck -w @alyph/server && npm run typecheck -w @alyph/client",
+    "test:bluesky": "npm run test:bluesky -w @alyph/server",
+    "test:bluesky:publish": "npm run test:bluesky:publish -w @alyph/server",
+    "test:providers": "npm run test:providers -w @alyph/server",
+    "test:ai": "npm run test:ai -w @alyph/server",
+    "test:intelligence": "npm run test:intelligence -w @alyph/server",
     "setup": "node scripts/setup.mjs",
-    "db:push": "npm run db:push -w @alyph/api",
-    "db:seed": "npm run db:seed -w @alyph/api",
-    "db:studio": "npm run db:studio -w @alyph/api",
-    "db:reset": "npm run db:reset -w @alyph/api"
+    "db:generate": "npm run db:generate -w @alyph/server",
+    "db:migrate": "npm run db:migrate -w @alyph/server",
+    "db:deploy": "npm run db:deploy -w @alyph/server",
+    "db:push": "npm run db:push -w @alyph/server",
+    "db:studio": "npm run db:studio -w @alyph/server",
+    "db:reset": "npm run db:reset -w @alyph/server"
   },
   "devDependencies": {
     "concurrently": "^9.2.1"
@@ -31,5 +40,9 @@
     "esbuild@0.27.7": true,
     "esbuild@0.28.2": true,
     "prisma@6.19.3": true
+  },
+  "dependencies": {
+    "@neon/config": "^1.14.0",
+    "@neon/env": "^2.1.3"
   }
 }

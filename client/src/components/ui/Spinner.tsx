@@ -15,9 +15,9 @@ export function FullPageLoader({
   label?: string;
 }) {
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-slate-50">
+    <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-cream-100">
       <Spinner className="h-7 w-7" />
-      <p className="text-sm text-slate-500">{label}</p>
+      <p className="text-sm text-ink-950/45">{label}</p>
     </div>
   );
 }

@@ -1,0 +1,92 @@
+// Alyph Prisma models grouped by domain. Generator and datasource are in ../schema.prisma.
+
+/// A single Alyph account. Authentication is delegated to Neon Managed Better
+/// Auth; this row is the local identity that every owned resource points to.
+model User {
+  id String @id @default(cuid())
+
+  /// The `sub` claim from a verified Neon Better Auth JWT.
+  neonAuthId String? @unique
+  email      String  @unique
+  name       String
+  avatarUrl  String?
+  isAdmin    Boolean @default(false)
+
+  /// Account defaults used when a brand does not override them.
+  timezone              String  @default("UTC")
+  weekStartsOn          Int     @default(1)
+  defaultAutonomyMode   String  @default("approve")
+  publishingWindowStart String  @default("09:00")
+  publishingWindowEnd   String  @default("17:00")
+  notifyApprovals       Boolean @default(true)
+  notifyFailures        Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  socialAccounts            SocialAccount[]
+  oauthStates               OAuthState[]
+  brand                     Brand?
+  contentAssets             ContentAsset[]
+  posts                     Post[]
+  weeklyStrategies          WeeklyStrategy[]
+  listeningKeywords         ListeningKeyword[]
+  listeningMentions         ListeningMention[]
+  mentionAnalyses           MentionAnalysis[]
+  engagementItems           EngagementItem[]
+  engagementRecommendations EngagementRecommendation[]
+  engagementReplies         EngagementReply[]
+  engagementAuditEvents     EngagementAuditEvent[]
+  engagementPolicy          EngagementPolicy?
+  listeningSyncRuns         ListeningSyncRun[]
+
+  agentPolicy       AgentPolicy?
+  agentTasks        AgentTask[]
+  agentActions      AgentAction[]
+}
+
+/// The business identity Alyph writes for. One Alyph user owns exactly one
+/// brand; connected social accounts share the same user scope.
+model Brand {
+  id String @id @default(cuid())
+
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  name         String
+  description  String  @default("")
+  industry     String?
+  audience     String?
+  voice        String?
+  /// Human character and non-commercial interests that shape the brand's social presence.
+  personality  String?
+  autonomyMode String  @default("approve")
+
+  offerings  String[] @default([])
+  objectives String[] @default([])
+  summary    String   @default("")
+  pillars    String[] @default([])
+  values     String[] @default([])
+
+  listeningKeywords  String[] @default([])
+  engagementAutonomy String   @default("approve")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  posts                     Post[]
+  weeklyStrategies          WeeklyStrategy[]
+  monitoredKeywords         ListeningKeyword[]
+  listeningMentions         ListeningMention[]
+  mentionAnalyses           MentionAnalysis[]
+  engagementItems           EngagementItem[]
+  engagementRecommendations EngagementRecommendation[]
+  engagementReplies         EngagementReply[]
+  engagementAuditEvents     EngagementAuditEvent[]
+  engagementPolicy          EngagementPolicy?
+  listeningSyncRuns         ListeningSyncRun[]
+
+  agentPolicy       AgentPolicy?
+  agentTasks        AgentTask[]
+  agentActions      AgentAction[]
+}

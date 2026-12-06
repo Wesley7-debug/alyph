@@ -1,0 +1,179 @@
+// Alyph agent runtime models.
+//
+// The agent is a durable, observable loop rather than a cron that fills a
+// content calendar. Tasks are persisted in PostgreSQL, claimed with a lease,
+// and retried with backoff.
+//
+// The schema is deliberately limited to three tables:
+//
+// 1. AgentPolicy  - per-brand opt-in, limits, memory and metric state.
+// 2. AgentTask    - durable queue entry and the execution/run record.
+// 3. AgentAction  - reviewable proposals and their observation snapshot.
+//
+// Observations, metric samples and learned insights live in JSONB columns on
+// AgentTask/AgentPolicy. This keeps the runtime explainable without a separate
+// table for every intermediate signal.
+
+/// Per-brand runtime policy and compact state. `enabled` is an explicit opt-in,
+/// and `mode` defaults to `shadow`: observe, analyse and propose without acting.
+model AgentPolicy {
+  id String @id @default(cuid())
+
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  brandId String @unique
+  brand   Brand  @relation(fields: [brandId], references: [id], onDelete: Cascade)
+
+  enabled Boolean @default(false)
+
+  /// "shadow" | "assisted" | "autopilot". Shadow never executes.
+  mode String @default("shadow")
+
+  observeIntervalMinutes Int @default(15)
+  analyzeIntervalMinutes Int @default(360)
+
+  /// Caps for later execution phases. Shadow mode never consumes them.
+  maxActionsPerHour Int @default(3)
+  maxActionsPerDay  Int @default(12)
+  maxProposalsPerRun Int @default(10)
+
+  /// Action types the brand allows. Empty means proposals only.
+  allowedActions String[] @default([])
+
+  /// "HH:MM" in the user's timezone. Null means no quiet window.
+  quietHoursStart String?
+  quietHoursEnd   String?
+
+  lastObservedAt DateTime?
+  lastAnalyzedAt DateTime?
+
+  /// Number of unique observations seen. Kept as a counter so the agent status
+  /// endpoint does not need to scan historical task JSON.
+  observationCount Int @default(0)
+
+  /// Learned insights keyed by "<kind>:<key>". Each value contains the insight
+  /// payload, confidence, evidence count, source and optional expiry.
+  memory Json?
+
+  /// Latest metric samples and rolling snapshots. Shape:
+  /// {
+  ///   "posts": { "<platform>:<externalPostId>": { ... } },
+  ///   "accounts": { "<platform>:<handle>": { ... } },
+  ///   "snapshots": { "24h": { ... }, "7d": { ... }, "30d": { ... } }
+  /// }
+  metrics Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// Durable queue entry and execution record. A task is claimed with a lease so
+/// multiple API processes cannot execute the same unit of work. `result` holds
+/// the run summary, stats, observations and metric samples.
+model AgentTask {
+  id String @id @default(cuid())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  brandId String
+  brand   Brand  @relation(fields: [brandId], references: [id], onDelete: Cascade)
+
+  /// "agent.observe" | "agent.analyze" | "agent.discover" | future action kinds.
+  kind String
+
+  /// "PENDING" | "LEASED" | "SUCCEEDED" | "FAILED" | "CANCELLED".
+  status String @default("PENDING")
+
+  priority Int @default(0)
+
+  /// Earliest time the task may run.
+  runAfter DateTime @default(now())
+
+  /// Stable key that makes scheduling idempotent. Unique across all tasks.
+  dedupeKey String @unique
+
+  /// Brands are the natural serialization unit for agent work.
+  concurrencyKey String
+
+  payload Json?
+  result  Json?
+
+  attempts    Int @default(0)
+  maxAttempts Int @default(3)
+
+  leaseOwner     String?
+  leaseExpiresAt DateTime?
+
+  lastError String?
+  startedAt DateTime?
+  finishedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, runAfter, priority])
+  @@index([brandId, status])
+  @@index([concurrencyKey, status])
+  @@index([kind, status])
+  @@index([brandId, finishedAt])
+}
+
+/// A proposed or executed action. In shadow mode every row is a proposal that
+/// a human can approve or reject. Deterministic policy, not the model, decides
+/// whether an action may ever execute.
+model AgentAction {
+  id String @id @default(cuid())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  brandId String
+  brand   Brand  @relation(fields: [brandId], references: [id], onDelete: Cascade)
+
+  /// The agent task that produced this proposal, when known.
+  taskId String?
+
+  /// Stable key for the source observation. Combined with `actionType`, this
+  /// prevents duplicate proposals without an observation table.
+  observationKey String
+
+  /// Immutable snapshot of the observed mention at proposal time.
+  observation Json?
+
+  /// "reply" | "post" | "follow" | "like" | "dm".
+  actionType String
+
+  /// "PROPOSED" | "APPROVED" | "REJECTED" | "EXECUTED" | "FAILED" | "BLOCKED".
+  status String @default("PROPOSED")
+
+  /// "low" | "medium" | "high" | "critical".
+  risk String @default("low")
+
+  requiresApproval Boolean @default(true)
+
+  /// "auto" | "approve" | "blocked".
+  policyDecision String @default("approve")
+  policyReason   String?
+
+  rationale String @default("")
+
+  targetPlatform   String?
+  targetExternalId String?
+  targetUrl        String?
+
+  payload Json?
+  result  Json?
+
+  approvedAt DateTime?
+  executedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([observationKey, actionType])
+  @@index([brandId, status, createdAt])
+  @@index([brandId, actionType, createdAt])
+  @@index([brandId, risk])
+}

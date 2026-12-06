@@ -1,0 +1,67 @@
+// Alyph Prisma models grouped by domain. Generator and datasource are in ../schema.prisma.
+
+/// A platform account connected to one Alyph user. Tokens never live here:
+/// the SDK session is kept encrypted in `OAuthSession`, keyed by DID.
+model SocialAccount {
+  id String @id @default(cuid())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  platform String @default("bluesky")
+  did      String
+  handle   String
+  pdsUrl   String
+  scope    String
+
+  status         String    @default("CONNECTED")
+  tokenExpiresAt DateTime?
+  connectedAt    DateTime  @default(now())
+
+  /// Opt-in capabilities the user grants after connecting. A flag only has an
+  /// effect when the granted OAuth `scope` also allows that action on the
+  /// platform; the server checks both before acting on the account.
+  allowPublishing      Boolean   @default(false)
+  allowComments        Boolean   @default(false)
+  allowAnalytics       Boolean   @default(false)
+  permissionsUpdatedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  publications   PostPublication[]
+
+
+  @@unique([userId, platform])
+  @@unique([platform, did])
+  @@index([userId])
+  @@index([did])
+  @@index([status])
+}
+
+/// Encrypted `NodeSavedSession` JSON. This includes the access/refresh tokens
+/// and the DPoP key material needed by the SDK to refresh them.
+model OAuthSession {
+  did              String    @id
+  encryptedSession String
+  tokenExpiresAt   DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model OAuthState {
+  id             String   @id @default(cuid())
+  stateHash      String   @unique
+  /// Encrypted SDK PKCE/DPoP payload for this same state value.
+  encryptedState String?
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  platform       String   @default("bluesky")
+  identifier     String
+  expiresAt      DateTime
+  createdAt      DateTime @default(now())
+
+  @@index([userId, platform])
+  @@index([expiresAt])
+}

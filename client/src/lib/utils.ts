@@ -1,9 +1,4 @@
-import {
-  format,
-  formatDistanceToNow,
-  isToday,
-  isYesterday,
-} from "date-fns";
+import { format } from "date-fns";
 
 export function cn(
   ...values: Array<string | false | null | undefined>
@@ -26,40 +21,19 @@ export function firstName(name: string): string {
   return name.trim().split(/\s+/)[0] ?? name;
 }
 
-export function formatPhone(waId: string): string {
-  return waId.startsWith("+") ? waId : `+${waId}`;
-}
-
-export function formatConversationTime(iso: string): string {
-  const date = new Date(iso);
-
-  if (isToday(date)) return format(date, "HH:mm");
-  if (isYesterday(date)) return "Yesterday";
-
-  return format(date, "d MMM");
-}
-
-export function formatMessageTime(iso: string): string {
-  return format(new Date(iso), "HH:mm");
-}
-
-export function formatDayLabel(iso: string): string {
-  const date = new Date(iso);
-
-  if (isToday(date)) return "Today";
-  if (isYesterday(date)) return "Yesterday";
-
-  return format(date, "EEEE, d MMMM");
-}
-
 export function formatDate(iso: string): string {
   return format(new Date(iso), "d MMM yyyy");
 }
 
-export function formatRelative(iso: string): string {
-  return formatDistanceToNow(new Date(iso), { addSuffix: true });
-}
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
 
-export function formatNumber(value: number): string {
-  return new Intl.NumberFormat().format(value);
+  const units = ["B", "KB", "MB", "GB"];
+  const exponent = Math.min(
+    Math.floor(Math.log(bytes) / Math.log(1024)),
+    units.length - 1,
+  );
+  const value = bytes / 1024 ** exponent;
+
+  return `${value >= 10 || exponent === 0 ? Math.round(value) : value.toFixed(1)} ${units[exponent]}`;
 }

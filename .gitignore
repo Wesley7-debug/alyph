@@ -8,15 +8,15 @@ build/
 
 # Environment
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
 
 # Database
 *.db
 *.db-journal
 *.db-wal
 *.db-shm
-apps/api/prisma/*.db*
+server/prisma/*.db*
 
 # Logs
 logs/

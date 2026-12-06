@@ -15,7 +15,7 @@ const variants: Record<ButtonVariant, string> = {
   primary:
     "bg-brand-600 text-white shadow-sm hover:bg-brand-700 focus-visible:ring-brand-500/40",
   secondary:
-    "bg-slate-900 text-white shadow-sm hover:bg-slate-800 focus-visible:ring-slate-500/40",
+    "bg-sky text-brand-900 shadow-sm hover:bg-brand-100 focus-visible:ring-brand-500/40",
   outline:
     "border border-slate-300 bg-white text-slate-700 shadow-sm hover:bg-slate-50 hover:text-slate-900 focus-visible:ring-slate-400/40",
   ghost:

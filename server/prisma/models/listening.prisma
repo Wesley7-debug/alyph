@@ -1,0 +1,211 @@
+// Alyph Prisma models grouped by domain. Generator and datasource are in ../schema.prisma.
+
+/// A brand-owned monitoring term. Keywords are typed so the dashboard can
+/// separate brand names, products, campaigns, competitors and industry terms.
+model ListeningKeyword {
+  id String @id @default(cuid())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  brandId String
+  brand   Brand  @relation(fields: [brandId], references: [id], onDelete: Cascade)
+
+  /// The exact term the user entered, for example "#LaunchWeek".
+  value           String
+  /// Lower-cased, whitespace-normalized value used for uniqueness and matching.
+  normalizedValue String
+  /// "brand", "product", "service", "campaign", "hashtag", "competitor" or "industry".
+  kind            String @default("brand")
+
+  isActive Boolean @default(true)
+
+  /// Empty means every platform Alyph can currently search. Otherwise entries
+  /// are platform ids such as "x" or "bluesky".
+  platforms String[] @default([])
+
+  lastSyncedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  mentions ListeningMention[]
+
+  @@unique([brandId, normalizedValue])
+  @@index([userId, isActive])
+  @@index([brandId, isActive])
+  @@index([brandId, kind])
+}
+
+/// One normalized conversation discovered by social listening. This table is
+/// the historical record: it survives after the conversation is handled in the
+/// engagement inbox.
+model ListeningMention {
+  id String @id @default(cuid())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  brandId String
+  brand   Brand  @relation(fields: [brandId], references: [id], onDelete: Cascade)
+
+  keywordId String?
+  keyword   ListeningKeyword? @relation(fields: [keywordId], references: [id], onDelete: SetNull)
+
+  /// The keyword value that matched this mention and the keyword category.
+  matchedKeyword     String
+  matchedKeywordKind String @default("brand")
+
+  platform   String
+  /// Provider id used for idempotent ingestion and reply targeting.
+  externalId String
+
+  author          String
+  authorHandle    String?
+  authorAvatarUrl String?
+
+  text String
+  url  String?
+
+  postedAt DateTime
+
+  /// Public engagement metrics when the platform exposes them.
+  likeCount   Int @default(0)
+  replyCount  Int @default(0)
+  repostCount Int @default(0)
+  quoteCount  Int @default(0)
+  shareCount  Int @default(0)
+
+  language String?
+  metadata Json?
+
+  /// "NEW", "REVIEWED", "ARCHIVED" or "IGNORED".
+  listeningStatus String  @default("NEW")
+  /// "PENDING", "ANALYZED", "FAILED" or "SKIPPED".
+  analysisStatus  String  @default("PENDING")
+  analysisError   String?
+
+  firstSeenAt DateTime @default(now())
+  lastSeenAt  DateTime @default(now())
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  analysis       MentionAnalysis?
+  engagementItem EngagementItem?
+  recommendation EngagementRecommendation?
+  replies        EngagementReply[]
+
+  @@unique([userId, platform, externalId])
+  @@index([brandId, postedAt])
+  @@index([brandId, listeningStatus])
+  @@index([brandId, analysisStatus])
+  @@index([brandId, matchedKeyword])
+  @@index([userId, platform, postedAt])
+}
+
+/// Structured AI (or validated heuristic) analysis for a mention. One current
+/// analysis is kept per mention; the audit trail records how it changed.
+model MentionAnalysis {
+  id String @id @default(cuid())
+
+  mentionId String           @unique
+  mention   ListeningMention @relation(fields: [mentionId], references: [id], onDelete: Cascade)
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  brandId String
+  brand   Brand  @relation(fields: [brandId], references: [id], onDelete: Cascade)
+
+  /// "positive", "neutral" or "negative".
+  sentiment      String @default("neutral")
+  sentimentScore Float  @default(0)
+
+  /// "complaint", "question", "recommendation", "praise", "purchase_interest"
+  /// or "general_discussion".
+  intent String @default("general_discussion")
+
+  /// 0..1 relevance to the brand and its current objectives.
+  relevance Float @default(0)
+
+  /// "low", "medium", "high" or "critical".
+  urgency String @default("low")
+
+  /// 0..1 importance. Urgency is customer-facing pressure; importance also
+  /// weighs reach, sentiment and sales potential.
+  importance Float @default(0)
+
+  /// 0..1 sales or engagement opportunity.
+  opportunityScore   Float   @default(0)
+  hasOpportunity     Boolean @default(false)
+  opportunitySummary String?
+
+  requiresHuman Boolean @default(false)
+  sensitive     Boolean @default(false)
+
+  topics    String[] @default([])
+  reasoning String   @default("")
+
+  /// "ai" or "heuristic". provider/model identify the implementation.
+  source          String  @default("heuristic")
+  provider        String?
+  model           String?
+  analysisVersion Int     @default(1)
+  validated       Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([brandId, intent])
+  @@index([brandId, urgency])
+  @@index([brandId, sentiment])
+  @@index([brandId, requiresHuman])
+}
+
+/// Alyph's recommended next action for a mention. The autonomy decision is
+/// stored alongside the recommendation so every automated or manual outcome
+/// remains explainable later.
+model EngagementRecommendation {
+  id String @id @default(cuid())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  brandId String
+  brand   Brand  @relation(fields: [brandId], references: [id], onDelete: Cascade)
+
+  mentionId String           @unique
+  mention   ListeningMention @relation(fields: [mentionId], references: [id], onDelete: Cascade)
+
+  /// "reply", "thank", "address_complaint", "join_conversation",
+  /// "sales_outreach", "escalate", "monitor" or "ignore".
+  action String @default("monitor")
+
+  /// "low", "medium", "high" or "urgent".
+  priority String @default("medium")
+
+  rationale      String  @default("")
+  suggestedReply String?
+  suggestedTone  String?
+
+  /// "suggest", "approve", "auto_publish" or "blocked".
+  autonomyDecision String  @default("suggest")
+  requiresHuman    Boolean @default(true)
+  policyReason     String?
+
+  /// "OPEN", "ACCEPTED", "DISMISSED" or "ACTIONED".
+  status   String  @default("OPEN")
+  source   String  @default("ai")
+  provider String?
+  model    String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  engagementItem EngagementItem? @relation("ItemRecommendation")
+
+  @@index([brandId, status])
+  @@index([brandId, priority])
+  @@index([brandId, autonomyDecision])
+}

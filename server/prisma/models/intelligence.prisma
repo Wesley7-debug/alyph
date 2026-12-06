@@ -1,0 +1,82 @@
+// Alyph Prisma models grouped by domain. Generator and datasource are in ../schema.prisma.
+
+/// One generated week for the user's brand. Regenerating a week replaces its
+/// proposed slots in place, so there is exactly one strategy per brand/week.
+model WeeklyStrategy {
+  id String @id @default(cuid())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  brandId String
+  brand   Brand  @relation(fields: [brandId], references: [id], onDelete: Cascade)
+
+  /// UTC midnight of the first day of the planned week.
+  weekOf   DateTime
+  timezone String
+
+  status String @default("PROPOSED")
+
+  summary              String   @default("")
+  objectives           String[] @default([])
+  pillars              String[] @default([])
+  platforms            String[] @default([])
+  recommendedFrequency Int      @default(0)
+
+  /// The user's optional brief for this week and the exact context sent to AI.
+  focus           String?
+  contextSnapshot Json?
+
+  aiProvider String?
+  aiModel    String?
+
+  approvedAt DateTime?
+  plannedAt  DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  slots StrategySlot[]
+
+  @@unique([brandId, weekOf])
+  @@index([userId, weekOf])
+  @@index([brandId, status])
+}
+
+/// One platform-specific planned post inside a weekly strategy.
+model StrategySlot {
+  id String @id @default(cuid())
+
+  strategyId String
+  strategy   WeeklyStrategy @relation(fields: [strategyId], references: [id], onDelete: Cascade)
+
+  /// 1 = Monday through 7 = Sunday in the strategy timezone.
+  dayOfWeek     Int
+  scheduledTime String
+  platform      String
+
+  pillar    String   @default("")
+  objective String   @default("")
+  topic     String
+  angle     String   @default("")
+  format    String   @default("text")
+  caption   String   @default("")
+  hashtags  String[] @default([])
+
+  /// "none" or "image". Actual asset ids live in MediaAttachment.
+  mediaIntent String @default("none")
+
+  status       String  @default("PLANNED")
+  planningNote String?
+
+  postId String? @unique
+  post   Post?   @relation(fields: [postId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  mediaAttachments MediaAttachment[]
+
+  @@index([strategyId, dayOfWeek])
+  @@index([status])
+}

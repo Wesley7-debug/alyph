@@ -3,30 +3,36 @@ import { cn } from "../lib/utils";
 export function Logo({
   className,
   markOnly = false,
+  size = "md",
 }: {
   className?: string;
   markOnly?: boolean;
+  size?: "sm" | "md";
 }) {
-  return (
-    <div className={cn("flex items-center gap-2.5", className)}>
-      <span className="grid h-9 w-9 place-items-center rounded-xl bg-brand-500 text-ink-950 shadow-lg shadow-brand-500/20">
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          className="h-5 w-5"
-          aria-hidden="true"
-        >
-          <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5Z" />
-          <path d="M8.5 12h7" />
-        </svg>
+  if (markOnly) {
+    return (
+      <span
+        className={cn(
+          "grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-brand-600 font-display text-sm font-extrabold text-white shadow-lg shadow-brand-600/20",
+          className,
+        )}
+        aria-hidden="true"
+      >
+        A
       </span>
-      {!markOnly && (
-        <span className="text-[17px] font-semibold tracking-tight">Alyph</span>
+    );
+  }
+
+  return (
+    <span
+      className={cn(
+        "inline-flex items-baseline font-display font-extrabold leading-none tracking-[-0.07em]",
+        size === "sm" ? "text-[20px]" : "text-[1.7rem]",
+        className,
       )}
-    </div>
+    >
+      Alyph
+      <span className="text-brand-500">.</span>
+    </span>
   );
 }

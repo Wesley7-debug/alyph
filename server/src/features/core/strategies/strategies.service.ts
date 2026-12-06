@@ -1,0 +1,781 @@
+import type { Prisma } from "@prisma/client";
+import type {
+  ApproveStrategyResponse,
+  GenerateStrategyInput,
+  Platform,
+  StrategyFilters,
+  StrategyPlanningResult,
+  WeeklyStrategy,
+} from "@alyph/shared";
+import { aiService } from "../../../integrations/ai/ai.service";
+import { HttpError } from "../../../infrastructure/errors/http-error";
+import { logger } from "../../../infrastructure/logging/logger";
+import { isUniqueConstraintError } from "../../../infrastructure/database/prisma-errors";
+import { prisma } from "../../../infrastructure/database/prisma";
+import {
+  addDaysToDateKey,
+  dateKeyToUtcMidnight,
+  nextMondayDateKey,
+  startOfMondayWeek,
+  utcMidnightToDateKey,
+  zonedLocalDateTimeToUtc,
+} from "../../../infrastructure/time/timezone";
+import { loadBusinessContext } from "./intelligence/business-context";
+import { selectMediaForSlot } from "./intelligence/content-intelligence";
+import type {
+  AiStrategyOutput,
+  AiStrategySlot,
+  BusinessContext,
+  MediaCandidate,
+  PlatformSpec,
+} from "./intelligence/intelligence.types";
+import {
+  fitCaptionToPlatform,
+  getPlatformSpec,
+  maxImagesForPlatform,
+  supportedStrategyPlatforms,
+} from "./intelligence/platform-intelligence";
+import {
+  buildStrategyPrompt,
+  parseAiStrategyOutput,
+} from "./intelligence/strategy-generation";
+import { listSocialAccounts } from "../../social-accounts/social-accounts.service";
+import {
+  strategyInclude,
+  toWeeklyStrategies,
+  toWeeklyStrategy,
+  type StrategyRecord,
+} from "./strategies.serializer";
+
+const log = logger.child({ module: "strategies.service" });
+
+const DEFAULT_POSTS_PER_WEEK = 5;
+const MAX_SLOTS = 21;
+
+const PLATFORM_LABELS: Record<string, string> = {
+  x: "X",
+  bluesky: "Bluesky",
+  linkedin: "LinkedIn",
+};
+
+interface PlannedSlot extends AiStrategySlot {
+  mediaAssetIds: string[];
+}
+
+function normalizedCopy(value: string): string {
+  return value
+    .toLocaleLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+function repeatsRecentCopy(
+  slot: AiStrategySlot,
+  context: BusinessContext,
+  now: Date,
+): boolean {
+  const current = normalizedCopy(slot.caption);
+  if (!current) return false;
+
+  const currentWords = new Set(current.split(/\s+/).filter(Boolean));
+
+  return context.performance.recentPublished.some((publication) => {
+    if (
+      publication.platform !== slot.platform ||
+      now.getTime() - new Date(publication.publishedAt).getTime() > 90 * 86_400_000
+    ) {
+      return false;
+    }
+
+    const previous = normalizedCopy(publication.bodyPreview);
+    if (!previous) return false;
+
+    if (
+      current === previous ||
+      (previous.length >= 100 && current.startsWith(previous)) ||
+      (current.length >= 100 && previous.startsWith(current))
+    ) {
+      return true;
+    }
+
+    const previousWords = new Set(previous.split(/\s+/).filter(Boolean));
+    if (currentWords.size < 5 || previousWords.size < 5) return false;
+
+    const overlap = [...currentWords].filter((word) => previousWords.has(word)).length;
+    return overlap / Math.min(currentWords.size, previousWords.size) >= 0.9;
+  });
+}
+
+function strategyNotFound(): never {
+  throw new HttpError(
+    404,
+    "That strategy no longer exists.",
+    "STRATEGY_NOT_FOUND",
+  );
+}
+
+function labelOf(platform: Platform): string {
+  return PLATFORM_LABELS[platform] ?? platform;
+}
+
+async function findOwnedStrategy(
+  userId: string,
+  strategyId: string,
+): Promise<StrategyRecord> {
+  const strategy = await prisma.weeklyStrategy.findFirst({
+    where: { id: strategyId, userId },
+    include: strategyInclude,
+  });
+
+  return strategy ?? strategyNotFound();
+}
+
+function connectedPlatforms(context: BusinessContext): Platform[] {
+  const supported = new Set(supportedStrategyPlatforms());
+
+  return [
+    ...new Set(
+      context.accounts
+        .filter(
+          (account) =>
+            account.status === "CONNECTED" && supported.has(account.platform),
+        )
+        .map((account) => account.platform),
+    ),
+  ];
+}
+
+function compactContext(
+  context: BusinessContext,
+  input: GenerateStrategyInput,
+  platforms: Platform[],
+): Prisma.InputJsonValue {
+  return {
+    generatedAt: context.generatedAt,
+    brand: context.brand,
+    user: context.user,
+    accounts: context.accounts,
+    content: {
+      totalAssets: context.content.totalAssets,
+      imageAssets: context.content.imageAssets,
+      videoAssets: context.content.videoAssets,
+      unusedAssets: context.content.unusedAssets,
+      activeCampaigns: context.content.activeCampaigns,
+      categories: context.content.categories,
+    },
+    performance: context.performance,
+    learnedInsights: context.learnedInsights,
+    research: context.research,
+    focus: input.focus ?? null,
+    platforms,
+    postsPerWeek: input.postsPerWeek ?? DEFAULT_POSTS_PER_WEEK,
+  } as unknown as Prisma.InputJsonValue;
+}
+
+function normalizeSlots(
+  slots: AiStrategySlot[],
+  candidates: MediaCandidate[],
+): PlannedSlot[] {
+  const usedInStrategy = new Map<string, number>();
+  const now = new Date();
+
+  return slots.map((slot) => {
+    const fitted = fitCaptionToPlatform(slot.caption, slot.platform);
+    let format = slot.format;
+    let mediaIntent = slot.mediaIntent;
+    let mediaAssetIds: string[] = [];
+
+    if (mediaIntent === "image" && maxImagesForPlatform(slot.platform) > 0) {
+      const desiredCount =
+        format === "multi-image"
+          ? Math.min(3, maxImagesForPlatform(slot.platform))
+          : 1;
+
+      mediaAssetIds = selectMediaForSlot(candidates, {
+        platform: slot.platform,
+        topic: slot.topic,
+        pillar: slot.pillar,
+        mediaTags: slot.mediaTags,
+        desiredCount,
+        usedInStrategy,
+        now,
+      });
+
+      if (mediaAssetIds.length === 0) {
+        mediaIntent = "none";
+        format = "text";
+      } else {
+        for (const assetId of mediaAssetIds) {
+          usedInStrategy.set(assetId, (usedInStrategy.get(assetId) ?? 0) + 1);
+        }
+
+        if (format === "text") {
+          format = mediaAssetIds.length > 1 ? "multi-image" : "single-image";
+        }
+
+        if (format === "single-image" && mediaAssetIds.length > 1) {
+          mediaAssetIds = mediaAssetIds.slice(0, 1);
+        }
+
+        if (format === "multi-image" && mediaAssetIds.length === 1) {
+          format = "single-image";
+        }
+      }
+    } else {
+      mediaIntent = "none";
+      format = "text";
+    }
+
+    return {
+      ...slot,
+      caption: fitted.text,
+      format,
+      mediaIntent,
+      mediaAssetIds,
+    };
+  });
+}
+
+function slotCreates(slots: PlannedSlot[]): Prisma.StrategySlotCreateWithoutStrategyInput[] {
+  return slots.map((slot) => ({
+    dayOfWeek: slot.dayOfWeek,
+    scheduledTime: slot.time,
+    platform: slot.platform,
+    pillar: slot.pillar,
+    objective: slot.objective,
+    topic: slot.topic,
+    angle: slot.angle,
+    format: slot.format,
+    caption: slot.caption,
+    hashtags: slot.hashtags,
+    mediaIntent: slot.mediaIntent,
+    status: "PLANNED",
+    ...(slot.mediaAssetIds.length > 0
+      ? {
+          mediaAttachments: {
+            create: slot.mediaAssetIds.map((contentAssetId, position) => ({
+              contentAsset: { connect: { id: contentAssetId } },
+              position,
+            })),
+          },
+        }
+      : {}),
+  }));
+}
+
+export async function listStrategies(
+  userId: string,
+  filters: StrategyFilters,
+): Promise<WeeklyStrategy[]> {
+  const where: Prisma.WeeklyStrategyWhereInput = { userId };
+
+  if (filters.status) where.status = filters.status;
+
+  if (filters.weekOf) {
+    where.weekOf = dateKeyToUtcMidnight(startOfMondayWeek(filters.weekOf));
+  }
+
+  const records = await prisma.weeklyStrategy.findMany({
+    where,
+    include: strategyInclude,
+    orderBy: [{ weekOf: "desc" }, { createdAt: "desc" }],
+    take: filters.limit ?? 20,
+  });
+
+  return toWeeklyStrategies(records);
+}
+
+export async function getStrategy(
+  userId: string,
+  strategyId: string,
+): Promise<WeeklyStrategy> {
+  return toWeeklyStrategy(await findOwnedStrategy(userId, strategyId));
+}
+
+export async function generateStrategy(
+  userId: string,
+  input: GenerateStrategyInput,
+): Promise<WeeklyStrategy> {
+  const context = await loadBusinessContext(userId);
+  const availablePlatforms = connectedPlatforms(context);
+
+  if (availablePlatforms.length === 0) {
+    throw new HttpError(
+      400,
+      "Connect at least one social account before generating a strategy.",
+      "NO_SOCIAL_ACCOUNTS",
+    );
+  }
+
+  const requestedPlatforms = input.platforms ?? availablePlatforms;
+  const unavailable = requestedPlatforms.filter(
+    (platform) => !availablePlatforms.includes(platform),
+  );
+
+  if (unavailable.length > 0) {
+    throw new HttpError(
+      400,
+      `${unavailable.map(labelOf).join(", ")} ${unavailable.length === 1 ? "is" : "are"} not connected.`,
+      "PLATFORM_NOT_CONNECTED",
+      { field: "platforms" },
+    );
+  }
+
+  const platforms = requestedPlatforms.filter((platform) =>
+    supportedStrategyPlatforms().includes(platform),
+  );
+
+  if (platforms.length === 0) {
+    throw new HttpError(
+      400,
+      "Choose at least one platform Alyph can plan for.",
+      "PLATFORM_NOT_SUPPORTED",
+      { field: "platforms" },
+    );
+  }
+
+  const weekOfKey = input.weekOf
+    ? startOfMondayWeek(input.weekOf)
+    : nextMondayDateKey(context.user.timezone);
+  const weekOf = dateKeyToUtcMidnight(weekOfKey);
+
+  const existing = await prisma.weeklyStrategy.findUnique({
+    where: {
+      brandId_weekOf: { brandId: context.brand.id, weekOf },
+    },
+    include: { slots: { select: { postId: true } } },
+  });
+
+  if (existing) {
+    const hasPosts = existing.slots.some((slot) => slot.postId !== null);
+
+    if (hasPosts) {
+      throw new HttpError(
+        409,
+        "That week already has posts. Edit those posts or choose another week.",
+        "STRATEGY_ALREADY_PLANNED",
+      );
+    }
+
+    if (existing.status === "APPROVED" && !input.regenerate) {
+      throw new HttpError(
+        409,
+        "That week is already approved. Regenerate it to replace the plan.",
+        "STRATEGY_ALREADY_APPROVED",
+      );
+    }
+
+    if (
+      existing.status !== "PROPOSED" &&
+      existing.status !== "APPROVED"
+    ) {
+      throw new HttpError(
+        409,
+        "That week can no longer be regenerated.",
+        "STRATEGY_NOT_REGENERABLE",
+      );
+    }
+  }
+
+  const platformSpecs = platforms
+    .map((platform) => getPlatformSpec(platform))
+    .filter((spec): spec is PlatformSpec => spec !== null);
+
+  const postsPerWeek = Math.min(
+    input.postsPerWeek ?? DEFAULT_POSTS_PER_WEEK,
+    MAX_SLOTS,
+  );
+  const prompt = buildStrategyPrompt({
+    context,
+    weekOf: weekOfKey,
+    focus: input.focus ?? null,
+    postsPerWeek,
+    platforms,
+    platformSpecs,
+  });
+
+  const aiResult = await aiService.generate({
+    task: "weekly-strategy",
+    system: prompt.system,
+    prompt: prompt.prompt,
+    brandId: context.brand.id,
+    metadata: {
+      weekOf: weekOfKey,
+      platforms,
+      postsPerWeek,
+    },
+  });
+
+  let parsed: AiStrategyOutput;
+
+  try {
+    parsed = parseAiStrategyOutput(aiResult.text, platforms, postsPerWeek);
+  } catch (error) {
+    log.warn("Rejected AI strategy output", {
+      provider: aiResult.provider,
+      model: aiResult.model,
+      reason: error instanceof Error ? error.message : error,
+      characters: aiResult.text.length,
+    });
+
+    throw new HttpError(
+      502,
+      "The AI returned a weekly plan we couldn't validate. Please try again.",
+      "STRATEGY_INVALID_AI_OUTPUT",
+    );
+  }
+
+  const freshSlots = parsed.slots.filter(
+    (slot) => !repeatsRecentCopy(slot, context, new Date()),
+  );
+
+  if (freshSlots.length === 0) {
+    throw new HttpError(
+      502,
+      "The proposed posts repeat recent published copy. Please regenerate with a different focus.",
+      "STRATEGY_RECENT_DUPLICATES",
+    );
+  }
+
+  const normalizedSlots = normalizeSlots(
+    freshSlots,
+    context.content.candidates,
+  ).filter((slot) => slot.caption.trim().length > 0 || slot.mediaAssetIds.length > 0);
+
+  if (normalizedSlots.length === 0) {
+    throw new HttpError(
+      502,
+      "The AI did not return any usable posts for this week. Please try again.",
+      "STRATEGY_EMPTY",
+    );
+  }
+
+  const slotPlatforms = [
+    ...new Set(normalizedSlots.map((slot) => slot.platform)),
+  ];
+  const pillars =
+    parsed.pillars.length > 0
+      ? parsed.pillars
+      : context.brand.pillars.length > 0
+        ? context.brand.pillars
+        : [...new Set(normalizedSlots.map((slot) => slot.pillar))];
+  const objectives =
+    parsed.objectives.length > 0
+      ? parsed.objectives
+      : context.brand.objectives.length > 0
+        ? context.brand.objectives
+        : [...new Set(normalizedSlots.map((slot) => slot.objective))];
+  const contextSnapshot = compactContext(context, input, platforms);
+  const creates = slotCreates(normalizedSlots);
+
+  const record = await prisma.$transaction(
+    async (tx) => {
+      if (existing) {
+        return tx.weeklyStrategy.update({
+          where: { id: existing.id },
+          data: {
+            weekOf,
+            timezone: context.user.timezone,
+            status: "PROPOSED",
+            summary: parsed.summary,
+            objectives,
+            pillars,
+            platforms: slotPlatforms,
+            recommendedFrequency: normalizedSlots.length,
+            focus: input.focus ?? null,
+            contextSnapshot,
+            aiProvider: aiResult.provider,
+            aiModel: aiResult.model,
+            approvedAt: null,
+            plannedAt: null,
+            slots: {
+              deleteMany: {},
+              create: creates,
+            },
+          },
+          include: strategyInclude,
+        });
+      }
+
+      return tx.weeklyStrategy.create({
+        data: {
+          userId,
+          brandId: context.brand.id,
+          weekOf,
+          timezone: context.user.timezone,
+          status: "PROPOSED",
+          summary: parsed.summary,
+          objectives,
+          pillars,
+          platforms: slotPlatforms,
+          recommendedFrequency: normalizedSlots.length,
+          focus: input.focus ?? null,
+          contextSnapshot,
+          aiProvider: aiResult.provider,
+          aiModel: aiResult.model,
+          slots: { create: creates },
+        },
+        include: strategyInclude,
+      });
+    },
+    { maxWait: 5_000, timeout: 15_000 },
+  );
+
+  return toWeeklyStrategy(record);
+}
+
+export async function approveStrategy(
+  userId: string,
+  strategyId: string,
+): Promise<ApproveStrategyResponse> {
+  const strategy = await findOwnedStrategy(userId, strategyId);
+
+  if (strategy.status === "PROPOSED") {
+    await prisma.weeklyStrategy.update({
+      where: { id: strategyId },
+      data: { status: "APPROVED", approvedAt: new Date() },
+    });
+  } else if (strategy.status !== "APPROVED" && strategy.status !== "PLANNED") {
+    throw new HttpError(
+      409,
+      "This strategy can no longer be approved.",
+      "STRATEGY_NOT_APPROVABLE",
+    );
+  }
+
+  const planning = await planStrategy(userId, strategyId);
+
+  return {
+    strategy: await getStrategy(userId, strategyId),
+    planning,
+  };
+}
+
+/**
+ * Turns approved slots into real posts. Publishing readiness and future times
+ * are checked deterministically; a slot that cannot be scheduled still becomes
+ * a draft so the user can fix the account or time without losing the plan.
+ */
+export async function planStrategy(
+  userId: string,
+  strategyId: string,
+): Promise<StrategyPlanningResult> {
+  const strategy = await findOwnedStrategy(userId, strategyId);
+
+  if (strategy.status === "PROPOSED") {
+    throw new HttpError(
+      409,
+      "Approve this strategy before creating posts.",
+      "STRATEGY_NOT_APPROVED",
+    );
+  }
+
+  if (strategy.status !== "APPROVED" && strategy.status !== "PLANNED") {
+    throw new HttpError(
+      409,
+      "This strategy can no longer be planned.",
+      "STRATEGY_NOT_PLANNABLE",
+    );
+  }
+
+  const accounts = await listSocialAccounts(userId);
+  const accountsByPlatform = new Map(
+    accounts.map((account) => [account.platform, account]),
+  );
+  const weekStartKey = utcMidnightToDateKey(strategy.weekOf);
+  const result: StrategyPlanningResult = {
+    created: 0,
+    scheduled: 0,
+    drafts: 0,
+    skipped: 0,
+    warnings: [],
+  };
+
+  for (const slot of strategy.slots) {
+    if (slot.postId) continue;
+
+    const platform = slot.platform as Platform;
+    const account = accountsByPlatform.get(platform);
+
+    if (!account) {
+      await prisma.strategySlot.update({
+        where: { id: slot.id },
+        data: {
+          status: "SKIPPED",
+          planningNote: `No connected ${labelOf(platform)} account.`,
+        },
+      });
+      result.skipped += 1;
+      result.warnings.push(
+        `${labelOf(platform)}: no connected account, so this slot was skipped.`,
+      );
+      continue;
+    }
+
+    const dateKey = addDaysToDateKey(weekStartKey, slot.dayOfWeek - 1);
+    const notes: string[] = [];
+    let scheduledFor: Date | null = null;
+
+    try {
+      scheduledFor = zonedLocalDateTimeToUtc(
+        dateKey,
+        slot.scheduledTime,
+        strategy.timezone,
+      );
+    } catch {
+      notes.push(
+        "The planned time does not exist in your timezone, so a draft was created.",
+      );
+    }
+
+    const isFuture =
+      scheduledFor !== null && scheduledFor.getTime() > Date.now();
+    const canSchedule = isFuture && account.canPublish;
+
+    if (scheduledFor && !isFuture) {
+      notes.push("The planned time has passed, so a draft was created.");
+    }
+
+    if (!account.canPublish) {
+      notes.push(
+        account.publishUnavailableReason ??
+          "This account is not ready to publish, so a draft was created.",
+      );
+    }
+
+    const requestedAssetIds = slot.mediaAttachments.map((item) => item.contentAssetId);
+    let mediaAssetIds = requestedAssetIds;
+
+    if (requestedAssetIds.length > 0) {
+      const available = await prisma.contentAsset.findMany({
+        where: {
+          id: { in: requestedAssetIds },
+          userId,
+          kind: "image",
+          OR: [
+            { campaignEndsAt: null },
+            { campaignEndsAt: { gt: new Date() } },
+          ],
+        },
+        select: { id: true },
+      });
+      const availableIds = new Set(available.map((asset) => asset.id));
+      mediaAssetIds = requestedAssetIds
+        .filter((id) => availableIds.has(id))
+        .slice(0, maxImagesForPlatform(platform));
+
+      if (mediaAssetIds.length !== requestedAssetIds.length) {
+        notes.push(
+          "Some selected media is unavailable, expired, or exceeds this platform's image limit, so only eligible media was used.",
+        );
+      }
+    }
+
+    const fitted = fitCaptionToPlatform(slot.caption, platform);
+
+    if (!fitted.text.trim() && mediaAssetIds.length === 0) {
+      await prisma.strategySlot.update({
+        where: { id: slot.id },
+        data: {
+          status: "SKIPPED",
+          planningNote: "This slot has no copy or available media.",
+        },
+      });
+      result.skipped += 1;
+      result.warnings.push(
+        `${labelOf(platform)}: this slot had no copy or available media and was skipped.`,
+      );
+      continue;
+    }
+
+    const scheduledForValue = canSchedule ? scheduledFor : null;
+    const idempotencyKey = `strategy-slot:${slot.id}`;
+
+    try {
+      await prisma.$transaction(
+        async (tx) => {
+          const post = await tx.post.create({
+            data: {
+              userId,
+              brandId: strategy.brandId,
+              body: fitted.text,
+              status: canSchedule ? "SCHEDULED" : "DRAFT",
+              scheduledFor: scheduledForValue,
+              scheduledTimezone: scheduledForValue
+                ? strategy.timezone
+                : null,
+              mediaAttachments: {
+                create: mediaAssetIds.map((contentAssetId, position) => ({
+                  contentAsset: { connect: { id: contentAssetId } },
+                  position,
+                })),
+              },
+              publications: {
+                create: {
+                  socialAccount: { connect: { id: account.id } },
+                  platform: account.platform,
+                  accountHandle: account.handle,
+                  bodyOverride: null,
+                  idempotencyKey,
+                  status: "PENDING",
+                },
+              },
+            },
+            select: { id: true },
+          });
+
+          await tx.strategySlot.update({
+            where: { id: slot.id },
+            data: {
+              postId: post.id,
+              status: "READY",
+              planningNote: notes.length > 0 ? notes.join(" ") : null,
+            },
+          });
+        },
+        { maxWait: 5_000, timeout: 15_000 },
+      );
+
+      result.created += 1;
+
+      if (canSchedule) result.scheduled += 1;
+      else result.drafts += 1;
+
+      if (notes.length > 0) {
+        result.warnings.push(`${labelOf(platform)}: ${notes.join(" ")}`);
+      }
+    } catch (error) {
+      if (isUniqueConstraintError(error)) {
+        const existing = await prisma.postPublication.findUnique({
+          where: { idempotencyKey },
+          select: { postId: true },
+        });
+
+        if (existing) {
+          await prisma.strategySlot.update({
+            where: { id: slot.id },
+            data: {
+              postId: existing.postId,
+              status: "READY",
+              planningNote: notes.length > 0 ? notes.join(" ") : null,
+            },
+          });
+          result.created += 1;
+          result.drafts += 1;
+          continue;
+        }
+      }
+
+      throw error;
+    }
+  }
+
+  if (result.created > 0) {
+    await prisma.weeklyStrategy.update({
+      where: { id: strategyId },
+      data: { status: "PLANNED", plannedAt: new Date() },
+    });
+  }
+
+  return result;
+}

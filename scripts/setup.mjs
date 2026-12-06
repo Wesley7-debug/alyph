@@ -1,34 +1,47 @@
-import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { randomBytes } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const envPath = resolve(root, "apps/api/.env");
-const envExamplePath = resolve(root, "apps/api/.env.example");
 
-if (!existsSync(envPath)) {
-  copyFileSync(envExamplePath, envPath);
-  console.log("-> Created apps/api/.env from apps/api/.env.example");
-}
+for (const app of ["server", "client"]) {
+  const envPath = resolve(root, `${app}/.env`);
+  const envExamplePath = resolve(root, `${app}/.env.example`);
 
-function run(command) {
-  const result = spawnSync(command, {
-    cwd: root,
-    stdio: "inherit",
-    shell: true,
-  });
+  if (!existsSync(envPath)) {
+    copyFileSync(envExamplePath, envPath);
+    console.log(`-> Created ${app}/.env from ${app}/.env.example`);
 
-  if (result.status !== 0) {
-    process.exit(result.status ?? 1);
+    if (app === "server") {
+      const envContents = readFileSync(envPath, "utf8");
+      const generatedKey = randomBytes(32).toString("base64");
+      writeFileSync(
+        envPath,
+        envContents.replace(
+          /^TOKEN_ENCRYPTION_KEY=.*$/m,
+          `TOKEN_ENCRYPTION_KEY="${generatedKey}"`,
+        ),
+        "utf8",
+      );
+      console.log("-> Generated TOKEN_ENCRYPTION_KEY");
+    }
   }
 }
 
-run("npm run db:push");
-run("npm run db:seed");
-
-console.log("\nAlyph is ready.\n");
+console.log("\nAlyph environment is ready.\n");
 console.log("  Start the app:  npm run dev");
-console.log("  Web:            http://localhost:5173");
-console.log("  API:            http://localhost:4000/api/health");
-console.log("  Demo login:     demo@alyph.app / alyph1234\n");
+console.log("  Client:         http://localhost:5173");
+console.log("  Server:         http://localhost:4000/api/health");
+console.log("  Sign in:        request a Neon Auth magic link on /login\n");
+console.log(
+  "No migrations were applied. The committed migrations belong to the",
+);
+console.log(
+  "previous product; create a new baseline when the new schema is ready.\n",
+);

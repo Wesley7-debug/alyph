@@ -1,0 +1,109 @@
+// Alyph Prisma models grouped by domain. Generator and datasource are in ../schema.prisma.
+
+/// A logical post. Platform-specific copy and delivery state live on
+/// `PostPublication`, so one post can target several accounts at once.
+model Post {
+  id String @id @default(cuid())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  brandId String
+  brand   Brand  @relation(fields: [brandId], references: [id], onDelete: Restrict)
+
+  /// Shared copy used when a publication has no platform-specific override.
+  body   String @default("")
+  status String @default("DRAFT")
+
+  /// UTC instant and the IANA timezone the user scheduled it in.
+  scheduledFor      DateTime?
+  scheduledTimezone String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  publications     PostPublication[]
+  mediaAttachments MediaAttachment[]
+  mediaUsages      MediaUsage[]
+  strategySlot     StrategySlot?
+
+  @@index([userId, scheduledFor])
+  @@index([brandId, scheduledFor])
+  @@index([status, scheduledFor])
+}
+
+/// One account's delivery of a post. This row is also the durable publishing
+/// job: status, attempts, retry time and the worker lease all live here.
+model PostPublication {
+  id String @id @default(cuid())
+
+  postId String
+  post   Post   @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  /// Null after an account is disconnected; snapshots keep the history usable.
+  socialAccountId String?
+  socialAccount   SocialAccount? @relation(fields: [socialAccountId], references: [id], onDelete: SetNull)
+
+  platform      String
+  accountHandle String
+
+  /// Optional platform-specific copy. Null means use `Post.body`.
+  bodyOverride String?
+
+  status String @default("PENDING")
+
+  /// Stable key used to make repeated publish requests safe.
+  idempotencyKey String @unique
+
+  attempts      Int       @default(0)
+  maxAttempts   Int       @default(3)
+  nextAttemptAt DateTime?
+
+  lockedAt DateTime?
+  lockedBy String?
+
+  lastErrorCode    String?
+  lastErrorMessage String?
+  lastErrorAt      DateTime?
+
+  externalPostId String?
+  externalUrl    String?
+  publishedAt    DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  publishAttempts PublishAttempt[]
+  mediaUsages     MediaUsage[]
+
+
+  @@unique([postId, socialAccountId])
+  @@index([status, nextAttemptAt])
+  @@index([platform, status])
+  @@index([postId])
+  @@index([socialAccountId])
+}
+
+/// Audit trail for provider calls. The current error is also stored on the
+/// publication so the UI does not need to load the full history.
+model PublishAttempt {
+  id String @id @default(cuid())
+
+  publicationId String
+  publication   PostPublication @relation(fields: [publicationId], references: [id], onDelete: Cascade)
+
+  attemptNumber Int
+  status        String
+
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+
+  errorCode      String?
+  errorMessage   String?
+  providerStatus Int?
+
+  createdAt DateTime @default(now())
+
+  @@unique([publicationId, attemptNumber])
+  @@index([publicationId, createdAt])
+}

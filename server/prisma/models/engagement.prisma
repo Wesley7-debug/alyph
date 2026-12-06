@@ -1,0 +1,233 @@
+// Alyph Prisma models grouped by domain. Generator and datasource are in ../schema.prisma.
+
+/// A conversation that may need a reply. The approval workflow lives on this
+/// row: the current draft, the human-approved reply and lifecycle state.
+/// Listening metadata is denormalized here so the inbox can filter and sort
+/// without joining the historical mention feed on every request.
+model EngagementItem {
+  id String @id @default(cuid())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  brandId String
+  brand   Brand  @relation(fields: [brandId], references: [id], onDelete: Cascade)
+
+  /// The normalized listening mention this item was imported from.
+  mentionId String?           @unique
+  mention   ListeningMention? @relation(fields: [mentionId], references: [id], onDelete: SetNull)
+
+  recommendationId String?                   @unique
+  recommendation   EngagementRecommendation? @relation("ItemRecommendation", fields: [recommendationId], references: [id], onDelete: SetNull)
+
+  platform     String
+  /// "comment", "mention" or "dm".
+  kind         String  @default("mention")
+  author       String
+  authorHandle String?
+  message      String
+  sourceUrl    String?
+
+  /// Provider identity used for idempotent ingestion. Null for manual items.
+  externalId String?
+
+  /// Listening match metadata retained for context after import.
+  matchedKeyword    String?
+  sentiment         String    @default("neutral")
+  listeningStatus   String?
+  sourcePublishedAt DateTime?
+  inInbox           Boolean   @default(true)
+
+  /// AI analysis summary cached on the inbox row.
+  intent              String  @default("general_discussion")
+  urgency             String  @default("low")
+  priority            String  @default("medium")
+  urgencyRank         Int     @default(0)
+  priorityRank        Int     @default(0)
+  relevance           Float   @default(0)
+  requiresHuman       Boolean @default(true)
+  policyDecision      String?
+  analysisSummary     String?
+  autoPublishEligible Boolean @default(false)
+
+  aiDraft   String?
+  replyText String?
+
+  /// "PENDING", "DRAFTED", "APPROVED", "REPLIED" or "IGNORED".
+  status String @default("PENDING")
+
+  draftedAt  DateTime?
+  approvedAt DateTime?
+  repliedAt  DateTime?
+  ignoredAt  DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  replies     EngagementReply[]
+  auditEvents EngagementAuditEvent[]
+
+  @@unique([userId, platform, externalId])
+  @@index([userId, status])
+  @@index([brandId, status])
+  @@index([brandId, kind])
+  @@index([brandId, createdAt])
+  @@index([brandId, priority])
+  @@index([brandId, urgency])
+  @@index([brandId, intent])
+  @@index([brandId, requiresHuman])
+  @@index([userId, inInbox, priorityRank, urgencyRank, createdAt])
+}
+
+/// One versioned reply attempt for an engagement item. Editing keeps history;
+/// approval and publishing move this row through the workflow and the current
+/// version is mirrored onto EngagementItem for fast reads.
+model EngagementReply {
+  id String @id @default(cuid())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  brandId String
+  brand   Brand  @relation(fields: [brandId], references: [id], onDelete: Cascade)
+
+  engagementItemId String
+  engagementItem   EngagementItem @relation(fields: [engagementItemId], references: [id], onDelete: Cascade)
+
+  mentionId String?
+  mention   ListeningMention? @relation(fields: [mentionId], references: [id], onDelete: SetNull)
+
+  version Int    @default(1)
+  text    String
+
+  /// "ai", "rules" or "user".
+  source        String @default("ai")
+  /// "DRAFT", "APPROVED", "PUBLISHING", "PUBLISHED", "FAILED" or "DISCARDED".
+  status        String @default("DRAFT")
+  /// "NOT_REQUIRED", "PENDING", "APPROVED" or "REJECTED".
+  approvalState String @default("PENDING")
+  automatic     Boolean @default(false)
+
+  provider String?
+  model    String?
+
+  externalReplyId String?
+  externalUrl     String?
+  publishError    String?
+
+  approvedAt  DateTime?
+  publishedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([engagementItemId, version])
+  @@index([brandId, status])
+  @@index([mentionId])
+}
+
+/// Immutable audit trail for listening/engagement decisions. AI suggestions,
+/// human edits/approvals, policy blocks and published actions all land here.
+model EngagementAuditEvent {
+  id String @id @default(cuid())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  brandId String
+  brand   Brand  @relation(fields: [brandId], references: [id], onDelete: Cascade)
+
+  engagementItemId String?
+  engagementItem   EngagementItem? @relation(fields: [engagementItemId], references: [id], onDelete: SetNull)
+
+  mentionId        String?
+  recommendationId String?
+
+  /// "ai", "user" or "system".
+  actorType   String  @default("system")
+  actorUserId String?
+
+  /// Stable machine-readable action name, such as "reply.published".
+  action  String
+  summary String @default("")
+  details Json?
+
+  createdAt DateTime @default(now())
+
+  @@index([brandId, createdAt])
+  @@index([engagementItemId, createdAt])
+  @@index([mentionId, createdAt])
+  @@index([action])
+}
+
+/// Hybrid autonomy policy for replies. This is deliberately separate from the
+/// brand's general content autonomy so social listening can stay cautious.
+model EngagementPolicy {
+  id String @id @default(cuid())
+
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  brandId String @unique
+  brand   Brand  @relation(fields: [brandId], references: [id], onDelete: Cascade)
+
+  /// Explicit opt-in for social listening. Nothing is monitored until the
+  /// business turns this on.
+  listeningEnabled Boolean @default(false)
+
+  /// When listening is on, Alyph replies without waiting for approval unless
+  /// the safety guards (sensitive/legal/uncertain) require a human.
+  autopilotReplies Boolean @default(false)
+
+  /// Master switch. Even when true, every guard below must also pass.
+  autoPublishEnabled Boolean @default(false)
+
+  /// Empty means no platform is auto-published to.
+  autoPublishPlatforms String[] @default([])
+  /// Intents that may be answered automatically when all other guards pass.
+  autoPublishIntents   String[] @default(["praise"])
+
+  minRelevance        Float @default(0.75)
+  minOpportunityScore Float @default(0)
+  dailyAutoReplyLimit Int   @default(3)
+
+  requireApprovalForComplaints Boolean @default(true)
+  requireApprovalForSensitive  Boolean @default(true)
+  requireApprovalForSales      Boolean @default(true)
+
+  lastListeningSyncAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// One listening scan. Used for observability and honest UI messages about
+/// platforms that could not be searched because of permissions or rate limits.
+model ListeningSyncRun {
+  id String @id @default(cuid())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  brandId String
+  brand   Brand  @relation(fields: [brandId], references: [id], onDelete: Cascade)
+
+  /// "RUNNING", "COMPLETED", "PARTIAL" or "FAILED".
+  status String @default("RUNNING")
+
+  keywordCount    Int      @default(0)
+  platforms       String[] @default([])
+  mentionsFound   Int      @default(0)
+  mentionsCreated Int      @default(0)
+  mentionsUpdated Int      @default(0)
+  skipped         Int      @default(0)
+
+  errors Json?
+
+  startedAt   DateTime  @default(now())
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([brandId, startedAt])
+  @@index([userId, startedAt])
+}

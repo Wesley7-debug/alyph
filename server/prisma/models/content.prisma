@@ -1,0 +1,82 @@
+// Alyph Prisma models grouped by domain. Generator and datasource are in ../schema.prisma.
+
+/// A reusable image or video in the user's content library. The bytes live in
+/// Neon Object Storage; only the bucket key and metadata are stored here.
+model ContentAsset {
+  id String @id @default(cuid())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  kind         String
+  bucketKey    String   @unique
+  contentType  String
+  sizeBytes    Int
+  originalName String
+  altText      String?
+  tags         String[] @default([])
+
+  /// Searchable intelligence metadata. Usage itself is derived from published
+  /// MediaUsage rows, never from a draft merely selecting the asset.
+  description    String?
+  category       String?
+  campaign       String?
+  campaignEndsAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  mediaAttachments MediaAttachment[]
+  mediaUsages      MediaUsage[]
+
+  @@index([userId, createdAt])
+  @@index([userId, kind])
+  @@index([userId, category])
+  @@index([userId, campaign])
+}
+
+model MediaAttachment {
+  id String @id @default(cuid())
+
+  postId String?
+  post   Post?   @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  strategySlotId String?
+  strategySlot   StrategySlot? @relation(fields: [strategySlotId], references: [id], onDelete: Cascade)
+
+  contentAssetId String
+  contentAsset   ContentAsset @relation(fields: [contentAssetId], references: [id], onDelete: Restrict)
+
+  position  Int
+  createdAt DateTime @default(now())
+
+  @@unique([postId, contentAssetId])
+  @@unique([strategySlotId, contentAssetId])
+  @@unique([postId, position])
+  @@unique([strategySlotId, position])
+  @@index([postId])
+  @@index([strategySlotId])
+  @@index([contentAssetId])
+}
+
+model MediaUsage {
+  id String @id @default(cuid())
+
+  contentAssetId String
+  contentAsset   ContentAsset @relation(fields: [contentAssetId], references: [id], onDelete: Cascade)
+
+  postId String?
+  post   Post?   @relation(fields: [postId], references: [id], onDelete: SetNull)
+
+  publicationId String?
+  publication   PostPublication? @relation(fields: [publicationId], references: [id], onDelete: SetNull)
+
+  platform    String
+  publishedAt DateTime
+  createdAt   DateTime @default(now())
+
+  @@unique([publicationId, contentAssetId])
+  @@index([contentAssetId, publishedAt])
+  @@index([postId])
+  @@index([platform, publishedAt])
+}

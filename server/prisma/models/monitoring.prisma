@@ -1,0 +1,136 @@
+// Monitoring and keep-alive state.
+//
+// The API runs its workers in-process, so monitoring must be durable and must
+// prove that each logical worker is still doing work. Heartbeat rows are the
+// current state; events are the append-only timeline used by the admin panel.
+
+/// One request from the external keep-alive scheduler. A ping can arrive even
+/// when the application later fails its worker health check, so the verification
+/// result is stored separately from the request itself.
+model KeepAlivePing {
+  id String @id @default(cuid())
+
+  source String @default("external")
+  /// "SUCCESS" | "FAILED". A request that reached the endpoint is a successful
+  /// ping; verificationStatus records whether the resulting health check passed.
+  status String @default("SUCCESS")
+
+  receivedAt DateTime @default(now())
+  responseMs Int?
+
+  userAgent String?
+  ipHash    String?
+
+  verificationId     String?
+  verificationStatus String?
+  verifiedAt         DateTime?
+  error              String?
+
+  createdAt DateTime @default(now())
+
+  @@index([receivedAt])
+  @@index([status, receivedAt])
+  @@index([verificationStatus, receivedAt])
+}
+
+/// Durable current health for one logical worker. A worker is not healthy just
+/// because the API process exists; it must update this row with a heartbeat or
+/// a completed job.
+model WorkerHeartbeat {
+  id String @id @default(cuid())
+
+  workerKey String @unique
+  name      String
+  description String @default("")
+  kind        String @default("interval")
+
+  /// "HEALTHY" | "DEGRADED" | "FAILED" | "STOPPED" | "UNKNOWN".
+  status       String @default("UNKNOWN")
+  statusReason String?
+  enabled      Boolean @default(true)
+
+  /// Expected maximum gap between heartbeats before the worker is considered
+  /// stale. Queue and task workers use their scheduling interval.
+  expectedIntervalMs Int
+
+  lastHeartbeatAt DateTime?
+  lastExecutionAt DateTime?
+  lastSuccessAt   DateTime?
+  lastFailureAt   DateTime?
+  lastJobName     String?
+  currentJob      String?
+  lastError       String?
+
+  consecutiveFailures Int @default(0)
+  totalRuns           Int @default(0)
+  totalFailures       Int @default(0)
+  averageDurationMs   Int?
+
+  /// Snapshot from the latest verification. These values make the admin panel
+  /// useful even before it runs its own queue queries.
+  pendingJobs    Int       @default(0)
+  oldestPendingAt DateTime?
+
+  startedAt DateTime?
+  stoppedAt DateTime?
+  metadata  Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status])
+  @@index([lastHeartbeatAt])
+  @@index([kind, status])
+}
+
+/// One execution of the monitoring verification pass. This is the durable
+/// "last API health check" shown in the admin panel.
+model MonitoringCheck {
+  id String @id @default(cuid())
+
+  source String @default("keep-alive")
+  /// "RUNNING" | "HEALTHY" | "DEGRADED" | "FAILED" | "UNKNOWN".
+  status String @default("RUNNING")
+
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+
+  workerCount   Int @default(0)
+  healthyCount  Int @default(0)
+  degradedCount Int @default(0)
+  failedCount   Int @default(0)
+  stoppedCount  Int @default(0)
+  unknownCount  Int @default(0)
+
+  summary String  @default("")
+  error   String?
+
+  createdAt DateTime @default(now())
+
+  @@index([startedAt])
+  @@index([status, startedAt])
+}
+
+/// Append-only monitoring timeline. Heartbeats are recorded only when they
+/// change status or at a throttled interval; failures and keep-alive events are
+/// always recorded.
+model MonitoringEvent {
+  id String @id @default(cuid())
+
+  /// "KEEP_ALIVE", "HEALTH_CHECK", "HEARTBEAT", "JOB_SUCCEEDED", "JOB_FAILED",
+  /// "STATUS_CHANGED", "RECOVERY", "ALERT", "WORKER_STARTED", "WORKER_STOPPED".
+  type String
+
+  /// "info" | "warning" | "error".
+  severity String @default("info")
+
+  workerKey String?
+  message   String
+  metadata  Json?
+
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([workerKey, createdAt])
+  @@index([type, createdAt])
+}

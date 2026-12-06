@@ -1,14 +1,23 @@
 import type { ErrorRequestHandler, RequestHandler } from "express";
-import { ZodError } from "zod";
-import { env } from "../env";
-import { HttpError } from "../lib/http-error";
-import { isUniqueConstraintError } from "../lib/prisma-errors";
+import { env } from "../config/env";
+import { HttpError } from "../infrastructure/errors/http-error";
+import { logger } from "../infrastructure/logging/logger";
+import {
+  getPrismaErrorInfo,
+  isDatabaseConnectionError,
+  isMissingColumnError,
+  isMissingTableError,
+  isUniqueConstraintError,
+  prismaErrorHint,
+} from "../infrastructure/database/prisma-errors";
 
-export const notFoundHandler: RequestHandler = (req, _res, next) => {
+const log = logger.child({ module: "error-handler" });
+
+export const notFoundHandler: RequestHandler = (_req, _res, next) => {
   next(
     new HttpError(
       404,
-      `Route ${req.method} ${req.originalUrl} was not found`,
+      "We couldn't find what you were looking for.",
       "NOT_FOUND",
     ),
   );
@@ -16,27 +25,58 @@ export const notFoundHandler: RequestHandler = (req, _res, next) => {
 
 export const errorHandler: ErrorRequestHandler = (
   error,
-  _req,
+  req,
   res,
   _next,
 ) => {
-  if (error instanceof HttpError) {
-    res.status(error.status).json({
+  // If a response already started, Express cannot send a second one. Handing
+  // the error back lets the HTTP server close cleanly instead of emitting a
+  // truncated (invalid) response through the proxy.
+  if (res.headersSent) {
+    _next(error);
+    return;
+  }
+
+  const requestId =
+    typeof res.locals.requestId === "string"
+      ? res.locals.requestId
+      : undefined;
+
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "type" in error &&
+    (error as { type?: unknown }).type === "entity.too.large"
+  ) {
+    res.status(413).json({
       error: {
-        message: error.message,
-        code: error.code,
-        details: error.details,
+        message: "That request is too large to process.",
+        code: "PAYLOAD_TOO_LARGE",
+        requestId,
       },
     });
     return;
   }
 
-  if (error instanceof ZodError) {
-    res.status(400).json({
+  if (error instanceof HttpError) {
+    if (error.status >= 500) {
+      log.error("Request failed with a handled server error", {
+        requestId,
+        method: req.method,
+        path: req.originalUrl.split("?")[0],
+        status: error.status,
+        code: error.code,
+        details: error.details,
+        error,
+      });
+    }
+
+    res.status(error.status).json({
       error: {
-        message: "Please check the highlighted fields",
-        code: "VALIDATION_ERROR",
-        details: error.flatten(),
+        message: error.message,
+        code: error.code,
+        details: error.details,
+        requestId,
       },
     });
     return;
@@ -45,8 +85,58 @@ export const errorHandler: ErrorRequestHandler = (
   if (isUniqueConstraintError(error)) {
     res.status(409).json({
       error: {
-        message: "A record with that value already exists",
+        message: "That value is already in use. Try a different one.",
         code: "CONFLICT",
+        requestId,
+      },
+    });
+    return;
+  }
+
+  if (isMissingTableError(error) || isMissingColumnError(error)) {
+    const prisma = getPrismaErrorInfo(error);
+    const hint = prismaErrorHint(error);
+
+    log.error("Database schema is out of date", {
+      requestId,
+      method: req.method,
+      path: req.originalUrl.split("?")[0],
+      prisma,
+      hint,
+      error,
+    });
+
+    res.status(503).json({
+      error: {
+        message: "Alyph's database needs a quick update. Please try again shortly.",
+        code: "DATABASE_SCHEMA_OUT_OF_DATE",
+        details: env.isProd ? undefined : { hint, prisma },
+        requestId,
+      },
+    });
+    return;
+  }
+
+  if (isDatabaseConnectionError(error)) {
+    const prisma = getPrismaErrorInfo(error);
+    const hint = prismaErrorHint(error);
+
+    log.error("Database connection failed", {
+      requestId,
+      method: req.method,
+      path: req.originalUrl.split("?")[0],
+      prisma,
+      hint,
+      error,
+    });
+
+    res.status(503).json({
+      error: {
+        message:
+          "Alyph can't reach the database right now. Please try again shortly.",
+        code: "DATABASE_UNAVAILABLE",
+        details: env.isProd ? undefined : { hint, prisma },
+        requestId,
       },
     });
     return;
@@ -60,23 +150,37 @@ export const errorHandler: ErrorRequestHandler = (
   ) {
     res.status(400).json({
       error: {
-        message: "The request body is not valid JSON",
+        message: "We couldn't read that request. Please try again.",
         code: "INVALID_JSON",
+        requestId,
       },
     });
     return;
   }
 
-  console.error("[api:error]", error);
+  const prisma = getPrismaErrorInfo(error);
+  const hint = prismaErrorHint(error);
+
+  log.error("Unhandled request error", {
+    requestId,
+    method: req.method,
+    path: req.originalUrl.split("?")[0],
+    ...(prisma ? { prisma } : {}),
+    ...(hint ? { hint } : {}),
+    error,
+  });
 
   res.status(500).json({
     error: {
-      message: env.isProd
-        ? "Something went wrong on our side"
-        : error instanceof Error
-          ? error.message
-          : String(error),
+      message: "Something went wrong on our side. Please try again.",
       code: "INTERNAL_ERROR",
+      details: env.isProd
+        ? undefined
+        : {
+            message:
+              error instanceof Error ? error.message : String(error),
+          },
+      requestId,
     },
   });
 };
