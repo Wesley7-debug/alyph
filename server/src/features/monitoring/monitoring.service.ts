@@ -33,11 +33,15 @@ const MISSED_PING_WINDOW_MS = 24 * 60 * 60_000;
 
 interface QueueSnapshot {
   posts: {
+    /** Every PENDING row, including publications scheduled for later. */
     pending: number;
     publishing: number;
     needsReview: number;
     failed: number;
     oldestPendingAt: Date | null;
+    /** Publications the publish loop could claim right now. */
+    duePending: number;
+    oldestDuePendingAt: Date | null;
   };
   agentTasks: {
     pending: number;
@@ -138,8 +142,8 @@ function queueForDefinition(
 ): { pendingJobs: number; oldestPendingAt: Date | null } {
   if (definition.key === "posts.publish") {
     return {
-      pendingJobs: queue.posts.pending,
-      oldestPendingAt: queue.posts.oldestPendingAt,
+      pendingJobs: queue.posts.duePending,
+      oldestPendingAt: queue.posts.oldestDuePendingAt,
     };
   }
 
@@ -308,13 +312,34 @@ function countMissedPings(
   return missed;
 }
 
+/**
+ * Publications the publish loop could claim right now. A post scheduled for
+ * tomorrow, or one waiting on retry backoff, is legitimately pending, so only
+ * due work may age into a DEGRADED/FAILED backlog.
+ */
+function duePublications(now: Date): Prisma.PostPublicationWhereInput {
+  return {
+    status: "PENDING",
+    socialAccountId: { not: null },
+    OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }],
+    post: {
+      status: { notIn: ["DRAFT", "CANCELLED", "PUBLISHED"] },
+      scheduledFor: { lte: now },
+    },
+  };
+}
+
 async function getQueueSnapshot(): Promise<QueueSnapshot> {
+  const now = new Date();
+
   const [
     postPending,
     postPublishing,
     postNeedsReview,
     postFailed,
     oldestPost,
+    postDuePending,
+    oldestDuePost,
     agentPending,
     agentLeased,
     agentFailed,
@@ -331,18 +356,27 @@ async function getQueueSnapshot(): Promise<QueueSnapshot> {
       orderBy: { createdAt: "asc" },
       select: { createdAt: true },
     }),
-    prisma.agentTask.count({ where: { status: "PENDING" } }),
+    prisma.postPublication.count({ where: duePublications(now) }),
+    prisma.postPublication.findFirst({
+      where: duePublications(now),
+      orderBy: [{ nextAttemptAt: "asc" }, { createdAt: "asc" }],
+      select: { createdAt: true },
+    }),
+    // Agent tasks are only work once runAfter has passed.
+    prisma.agentTask.count({
+      where: { status: "PENDING", runAfter: { lte: now } },
+    }),
     prisma.agentTask.count({ where: { status: "LEASED" } }),
     prisma.agentTask.count({ where: { status: "FAILED" } }),
     prisma.agentTask.count({ where: { status: "SUCCEEDED" } }),
     prisma.agentTask.findFirst({
-      where: { status: "PENDING" },
-      orderBy: { createdAt: "asc" },
+      where: { status: "PENDING", runAfter: { lte: now } },
+      orderBy: { runAfter: "asc" },
       select: { createdAt: true },
     }),
     prisma.agentTask.groupBy({
       by: ["kind"],
-      where: { status: "PENDING" },
+      where: { status: "PENDING", runAfter: { lte: now } },
       _count: { _all: true },
       _min: { createdAt: true },
     }),
@@ -364,6 +398,8 @@ async function getQueueSnapshot(): Promise<QueueSnapshot> {
       needsReview: postNeedsReview,
       failed: postFailed,
       oldestPendingAt: oldestPost?.createdAt ?? null,
+      duePending: postDuePending,
+      oldestDuePendingAt: oldestDuePost?.createdAt ?? null,
     },
     agentTasks: {
       pending: agentPending,
@@ -510,15 +546,20 @@ function buildAlerts(
     });
   }
 
-  const postBacklogAge = ageOf(queue.posts.oldestPendingAt, now);
-  if (queue.posts.pending > 0 && postBacklogAge !== null && postBacklogAge > 5 * 60_000) {
+  // Only due work counts: posts scheduled for later are not a backlog.
+  const postBacklogAge = ageOf(queue.posts.oldestDuePendingAt, now);
+  if (
+    queue.posts.duePending > 0 &&
+    postBacklogAge !== null &&
+    postBacklogAge > 5 * 60_000
+  ) {
     alerts.set("queue:posts", {
       id: "queue:posts",
       severity: postBacklogAge > 30 * 60_000 ? "error" : "warning",
       title: "Publishing queue is backing up",
-      message: `${queue.posts.pending} post delivery job(s) pending; oldest is ${formatDuration(postBacklogAge)} old.`,
+      message: `${queue.posts.duePending} due post delivery job(s) pending; oldest is ${formatDuration(postBacklogAge)} old.`,
       workerKey: "posts.publish",
-      createdAt: queue.posts.oldestPendingAt!.toISOString(),
+      createdAt: queue.posts.oldestDuePendingAt!.toISOString(),
     });
   }
 
