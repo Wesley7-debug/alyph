@@ -609,6 +609,11 @@ protection a hosted service has no client secret to add. Everything else — the
 encrypted state/session stores and the redirect back to `WEB_ORIGIN`
 `/dashboard/accounts` — is unchanged.
 
+`server/scripts/verify-bluesky-client.ts` checks the whole handshake without
+asking for consent: it builds the client, asserts the metadata matches the
+callback, and lets Bluesky's authorization server fetch the metadata URL. Run it
+with `BSKY_OAUTH_REDIRECT_URI` set to the public callback.
+
 Also replace `requestLocalLock` with a distributed lock before running multiple
 API instances. The local lock only serializes refreshes inside one process.
 
