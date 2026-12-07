@@ -155,11 +155,13 @@ If the UI reports that a worker is unavailable, its deployment setting is off. P
 
 ### What Alyph does not do yet
 
-Discovery currently uses configured keywords and the registered X and Bluesky search adapters. It does not independently find every trend, competitor or potential customer across social networks. X and Bluesky have working providers; LinkedIn, Instagram, TikTok, YouTube and Threads still need their own OAuth and API implementations. DMs, follow-ups, likes and follows are not implemented as automatic actions. The AI does not grant permissions, publish outside the engagement policy, or execute the separate `AgentAction` proposals.
+Discovery currently uses configured keywords and the registered X and Bluesky search adapters. It does not independently find every trend, competitor or potential customer across social networks. X and Bluesky have working providers; LinkedIn, Instagram, TikTok, YouTube and Threads still need their own OAuth and API implementations. DMs, follow-ups, likes and follows are not implemented as automatic actions. The AI does not grant permissions or publish outside the engagement policy. Only `reply` proposals can execute; other action types stay as proposals.
 
 ## Why the current agent feels like a scheduler
 
-The current agent runner dispatches account observation, listening discovery, and analysis. Its scheduler enqueues durable tasks at configured intervals. Observation reads connected account mentions and metrics; discovery uses configured listening terms and the registered platform search adapters; analysis creates proposals and performance-memory insights. The `AgentPolicy` defaults to disabled and `shadow`; Brand Autopilot switches it to enabled `autopilot`. The proposal approval endpoint records approval but does not execute `AgentAction` rows.
+The current agent runner dispatches account observation, listening discovery, and analysis. Its scheduler enqueues durable tasks at configured intervals. Observation reads connected account mentions and metrics; discovery uses configured listening terms and the registered platform search adapters; analysis creates proposals and performance-memory insights. The `AgentPolicy` defaults to disabled and `shadow`; Brand Autopilot switches it to enabled `autopilot`.
+
+`agent.execution.service.ts` is the second hand. After every analysis it claims low and medium-risk `reply` proposals and runs them through the existing engagement pipeline, so `AGENT_DRY_RUN`, the brand and agent mode, quiet hours, and the hourly/daily caps all still apply. High and critical proposals (complaints, legal or safety language) are never claimed automatically; they stay `PROPOSED` for a person. The approval endpoint claims the same row first, so a human click and an Autopilot sweep can never both send one reply, then drafts and publishes it through the same path with `actorType: "user"` in the audit trail.
 
 The queue itself is a good foundation: it persists work in PostgreSQL, deduplicates by stable keys, leases tasks, serializes by brand, retries failures with backoff, and records each run. `startAgentWorker()` is now called by the worker bootstrap when `AGENT_RUNTIME_ENABLED` is on.
 
@@ -195,6 +197,7 @@ The provider contract is optional for observation methods so a platform can trut
 ## Runtime deployment
 
 - `AGENT_RUNTIME_ENABLED` starts the durable observe/discover/analyze agent worker.
+- `AGENT_DRY_RUN` defaults to `true`, which keeps the agent to observation and reporting. Set it to `false` in production for the Autopilot hand to send replies; while it is `true` every proposal stays a proposal.
 - `LISTENING_WORKER_ENABLED` starts keyword listening independently; it processes only opted-in brands.
 - `PUBLISH_WORKER_ENABLED` controls scheduled post delivery and the existing weekly strategy autopilot.
 - These in-process workers are suitable for the current deployment shape, but production should run them in a dedicated worker process (or a Neon Function/other durable worker host) so API restarts do not pause polling. PostgreSQL remains the source of truth, allowing multiple workers to coordinate through leases and claims.
@@ -204,7 +207,7 @@ The provider contract is optional for observation methods so a platform can trut
 1. Wire up the existing agent worker, expose operator controls, and make each worker's startup switch independent. **Implemented.**
 2. Connect discovery to the durable, deduplicated opportunity queue. **Implemented for configured keyword listening.**
 3. Add AI-assisted ranking and contextual drafts with retrieval from brand memory and prior conversation history. Recent analyzed conversations and learned performance insights now inform strategy generation.
-4. Expand deterministic policy evaluation and idempotent execution, initially for low-risk replies on adapters that support them.
+4. Expand deterministic policy evaluation and idempotent execution, initially for low-risk replies on adapters that support them. **Implemented for low and medium-risk replies; high and critical proposals stay with a human.**
 5. Add outcome review and memory updates from measured results. **Post-performance insights are implemented and included in future strategy prompts.**
 6. Implement remaining platform adapters only when credentials, scopes, review status and provider APIs are available.
 

@@ -1,5 +1,6 @@
 import { Activity, Bot, Radio } from "lucide-react";
 import { Button } from "../../components/ui/Button";
+import { AgentProposals } from "./AgentProposals";
 import { useAgent } from "./useAgent";
 
 function relativeTime(value: string | null): string {
@@ -87,10 +88,12 @@ export function AgentOperatorSettings() {
         </div>
       </section>
 
+      <AgentProposals />
+
       <section className="rounded-2xl border border-cream-300 bg-white p-5 sm:p-6">
         <h3 className="text-sm font-semibold text-ink-950">How autonomy works</h3>
         <p className="mt-2 text-sm leading-relaxed text-ink-950/55">
-          Brand Autopilot also starts the durable observe, research and analysis loop. Posts use the existing publishing worker; conversation replies use Listening and its reply policy. Alyph only acts where a connected X or Bluesky integration supports the action and its safety checks pass. DMs, outbound follow-ups and other platforms are not currently available for autonomous execution.
+          Brand Autopilot also starts the durable observe, research and analysis loop. Posts use the existing publishing worker; conversation replies use Listening and its reply policy. Routine replies are sent automatically, and the important ones — complaints and legal mentions — stay in the list above until you approve them. Alyph only acts where a connected X or Bluesky integration supports the action and its safety checks pass. DMs, outbound follow-ups and other platforms are not currently available for autonomous execution.
         </p>
         <p className="mt-3 text-xs text-ink-950/45">
           {policy.enabled ? "The agent will run on its configured intervals." : "The agent is paused; no observations or discovery tasks will be scheduled."}

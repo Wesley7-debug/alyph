@@ -48,9 +48,13 @@ async function dispatch(
 
   if (task.kind === AGENT_TASK_KINDS.analyze) {
     const stats = await analyzeBrand(task.userId, task.brandId, taskId);
+    const execution = stats.execution;
+    const executed = execution
+      ? ` Executed ${execution.executed} repl${execution.executed === 1 ? "y" : "ies"}, held ${execution.held} for review, retried ${execution.retried}, failed ${execution.failed}.`
+      : "";
 
     return {
-      summary: `Reviewed ${stats.observationsScanned} observation(s); created ${stats.proposalsCreated} proposal(s) and ${stats.snapshots} metric snapshot(s).`,
+      summary: `Reviewed ${stats.observationsScanned} observation(s); created ${stats.proposalsCreated} proposal(s) and ${stats.snapshots} metric snapshot(s).${executed}`,
       stats: { ...stats },
     };
   }

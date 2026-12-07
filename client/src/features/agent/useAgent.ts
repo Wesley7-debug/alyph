@@ -48,3 +48,44 @@ export function useAgent() {
 
   return { status, updatePolicy, discover };
 }
+
+export const agentProposalsKey = ["agent", "proposals"] as const;
+
+/**
+ * Proposals the agent deliberately left for a human. Approving one sends the
+ * reply; dismissing it records that no reply should go out.
+ */
+export function useAgentProposals() {
+  const proposals = useQuery(agentProposalsKey, () => agentApi.listActions(), {
+    refetchInterval: 60_000,
+  });
+
+  const decide = useMutation(
+    (input: { actionId: string; decision: "approve" | "reject" }) =>
+      input.decision === "approve"
+        ? agentApi.approveAction(input.actionId)
+        : agentApi.rejectAction(input.actionId),
+    {
+      onSuccess: (action) => {
+        queryStore.invalidateQueries({ queryKey: agentProposalsKey });
+        queryStore.invalidateQueries({ queryKey: agentStatusKey });
+
+        const note = typeof action.result?.note === "string" ? action.result.note : "";
+        if (action.status === "EXECUTED") {
+          toast.success("Reply sent");
+        } else if (note) {
+          toast(note);
+        } else {
+          toast.success("Proposal updated");
+        }
+      },
+      onError: (error) => {
+        toast.error(
+          error instanceof Error ? error.message : "Could not update the proposal.",
+        );
+      },
+    },
+  );
+
+  return { proposals, decide };
+}

@@ -3,6 +3,7 @@ import type { AgentRisk } from "@alyph/shared";
 import { prisma } from "../infrastructure/database/prisma";
 import { logger } from "../infrastructure/logging/logger";
 import { getOrCreateAgentPolicy } from "./agent.policy";
+import { executeEligibleActions, type AgentExecutionSummary } from "./agent.execution.service";
 import { readMetricState, readObservationSnapshots } from "./agent.state";
 import { learnFromPostPerformance } from "./agent.learning.service";
 import {
@@ -25,6 +26,8 @@ export interface AgentAnalysisStats {
   snapshots: number;
   postsReviewedForLearning: number;
   memoriesUpdated: number;
+  /** Null while execution is off: dry run, shadow mode or a manual brand. */
+  execution: AgentExecutionSummary | null;
   errors: Array<{ observationKey?: string; message: string }>;
 }
 
@@ -198,9 +201,9 @@ function classify(observation: AgentObservationSnapshot): Classification | null 
 }
 
 function policyReason(mode: string): string {
-  return mode === "shadow"
-    ? "Shadow mode: proposals require human approval and execution is disabled."
-    : "Execution is not enabled in this phase; the proposal requires human approval.";
+  return mode === "autopilot"
+    ? "Autopilot: low and medium-risk replies are sent on their own; this proposal waits for a human because it is important."
+    : "Shadow mode: proposals require human approval and nothing is sent automatically.";
 }
 
 async function createProposals(
@@ -448,6 +451,7 @@ export async function analyzeBrand(
     snapshots: 0,
     postsReviewedForLearning: 0,
     memoriesUpdated: 0,
+    execution: null,
     errors: [],
   };
 
@@ -515,6 +519,22 @@ export async function analyzeBrand(
         error instanceof Error ? error.message : "Proposal generation failed.",
     });
     log.warn("Agent could not create proposals", {
+      userId,
+      brandId,
+      error: error instanceof Error ? error.message : error,
+    });
+  }
+
+  // Second hand: on a brand with Autopilot the agent sends what the reply
+  // policy already allows and keeps only the important proposals for a human.
+  try {
+    stats.execution = await executeEligibleActions(userId, brandId);
+  } catch (error) {
+    stats.errors.push({
+      message:
+        error instanceof Error ? error.message : "Automatic replies failed.",
+    });
+    log.warn("Agent could not execute eligible proposals", {
       userId,
       brandId,
       error: error instanceof Error ? error.message : error,

@@ -12,6 +12,10 @@ import { prisma } from "../../infrastructure/database/prisma";
 import { HttpError } from "../../infrastructure/errors/http-error";
 import { getOrCreateAgentPolicy, toAgentPolicy } from "../../agent/agent.policy";
 import { enqueueAgentTask } from "../../agent/agent.tasks";
+import {
+  claimAction,
+  executeApprovedAction,
+} from "../../agent/agent.execution.service";
 import { AGENT_TASK_KINDS } from "../../agent/agent.types";
 import { toAgentAction, toAgentRun } from "./agent.serializers";
 
@@ -230,20 +234,16 @@ export async function approveAgentAction(
     );
   }
 
-  const updated = await prisma.agentAction.update({
-    where: { id: action.id },
-    data: {
-      status: "APPROVED",
-      approvedAt: new Date(),
-      result: {
-        executed: false,
-        note: "Approved. Execution is disabled in this phase; a later phase will act on approved proposals.",
-      } as Prisma.InputJsonValue,
-    },
+  // Claim first so a concurrent Autopilot sweep cannot send it as well.
+  if (!(await claimAction(action.id, "operator"))) {
+    throw new HttpError(
+      409,
+      "That proposal has already been decided.",
+      "AGENT_ACTION_NOT_PENDING",
+    );
+  }
 
-  });
-
-  return toAgentAction(updated);
+  return toAgentAction(await executeApprovedAction(userId, actionId));
 }
 
 export async function rejectAgentAction(userId: string, actionId: string) {
