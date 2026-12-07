@@ -58,9 +58,13 @@ export function usePostCalendar(
   );
 }
 
-export function usePost(postId: string | null) {
+export function usePost(
+  postId: string | null,
+  options: { refetchInterval?: number | false } = {},
+) {
   return useQuery(postDetailKey(postId), () => postsApi.get(postId!), {
     enabled: Boolean(postId),
+    refetchInterval: options.refetchInterval ?? false,
   });
 }
 

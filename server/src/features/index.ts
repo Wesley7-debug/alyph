@@ -1,4 +1,5 @@
 import { agentModule } from "./agent";
+import { billingModule } from "./billing";
 import { analyticsModule } from "./analytics";
 import { brandsModule } from "./brands";
 import { contentModule } from "./content";
@@ -29,6 +30,7 @@ export const modules = [
   analyticsModule,
   agentModule,
   settingsModule,
+  billingModule,
   monitoringModule,
 ];
 

@@ -9,6 +9,7 @@ import type {
 } from "@alyph/shared";
 import { aiService } from "../../../integrations/ai/ai.service";
 import { HttpError } from "../../../infrastructure/errors/http-error";
+import { assertBillingLimit } from "../../billing/billing.service";
 import { logger } from "../../../infrastructure/logging/logger";
 import { isUniqueConstraintError } from "../../../infrastructure/database/prisma-errors";
 import { prisma } from "../../../infrastructure/database/prisma";
@@ -138,7 +139,9 @@ function connectedPlatforms(context: BusinessContext): Platform[] {
       context.accounts
         .filter(
           (account) =>
-            account.status === "CONNECTED" && supported.has(account.platform),
+            account.status === "CONNECTED" &&
+            account.canPublish &&
+            supported.has(account.platform),
         )
         .map((account) => account.platform),
     ),
@@ -302,8 +305,8 @@ export async function generateStrategy(
   if (availablePlatforms.length === 0) {
     throw new HttpError(
       400,
-      "Connect at least one social account before generating a strategy.",
-      "NO_SOCIAL_ACCOUNTS",
+      "Turn on “Publish posts” for at least one connected account before generating a strategy.",
+      "NO_PUBLISHABLE_ACCOUNTS",
     );
   }
 
@@ -315,7 +318,7 @@ export async function generateStrategy(
   if (unavailable.length > 0) {
     throw new HttpError(
       400,
-      `${unavailable.map(labelOf).join(", ")} ${unavailable.length === 1 ? "is" : "are"} not connected.`,
+      `${unavailable.map(labelOf).join(", ")} ${unavailable.length === 1 ? "is" : "are"} not connected with publishing turned on.`,
       "PLATFORM_NOT_CONNECTED",
       { field: "platforms" },
     );
@@ -579,9 +582,11 @@ export async function planStrategy(
   }
 
   const accounts = await listSocialAccounts(userId);
-  const accountsByPlatform = new Map(
-    accounts.map((account) => [account.platform, account]),
-  );
+  // A generated post is delivered to every connected account the business has
+  // explicitly allowed to publish. Turning "Publish posts" off for an account
+  // is the business's control over which channels receive generated content.
+  const targets = accounts.filter((account) => account.canPublish);
+  const excludedCount = accounts.length - targets.length;
   const weekStartKey = utcMidnightToDateKey(strategy.weekOf);
   const result: StrategyPlanningResult = {
     created: 0,
@@ -590,28 +595,58 @@ export async function planStrategy(
     skipped: 0,
     warnings: [],
   };
+  const monthStart = new Date();
+  monthStart.setUTCDate(1);
+  monthStart.setUTCHours(0, 0, 0, 0);
+  let monthPostCount = await prisma.post.count({ where: { userId, createdAt: { gte: monthStart } } });
 
-  for (const slot of strategy.slots) {
-    if (slot.postId) continue;
+  if (targets.length === 0) {
+    for (const slot of strategy.slots) {
+      if (slot.postId) continue;
 
-    const platform = slot.platform as Platform;
-    const account = accountsByPlatform.get(platform);
-
-    if (!account) {
       await prisma.strategySlot.update({
         where: { id: slot.id },
         data: {
           status: "SKIPPED",
-          planningNote: `No connected ${labelOf(platform)} account.`,
+          planningNote:
+            "Turn on “Publish posts” for at least one connected account to create this post.",
         },
       });
       result.skipped += 1;
-      result.warnings.push(
-        `${labelOf(platform)}: no connected account, so this slot was skipped.`,
-      );
-      continue;
     }
 
+    result.warnings.push(
+      "No connected account has publishing turned on, so no posts were created.",
+    );
+    return result;
+  }
+
+  if (excludedCount > 0) {
+    result.warnings.push(
+      `Generated posts go to ${targets.length} account${targets.length === 1 ? "" : "s"} with “Publish posts” on. ${excludedCount} connected account${excludedCount === 1 ? " is" : "s are"} excluded until publishing is turned on.`,
+    );
+  }
+
+  // Media is shared by every delivery on the post, so use the strictest image
+  // limit across the target accounts instead of failing one platform later.
+  const maxImages = Math.min(
+    ...targets.map((account) => maxImagesForPlatform(account.platform)),
+  );
+
+  for (const slot of strategy.slots) {
+    if (slot.postId) continue;
+
+    try {
+      await assertBillingLimit(userId, "posts", monthPostCount);
+    } catch (error) {
+      if (error instanceof HttpError && error.code === "BILLING_LIMIT_REACHED") {
+        result.warnings.push("Your plan's monthly post limit was reached. Upgrade to create the remaining strategy posts.");
+        break;
+      }
+      throw error;
+    }
+
+    const platform = slot.platform as Platform;
     const dateKey = addDaysToDateKey(weekStartKey, slot.dayOfWeek - 1);
     const notes: string[] = [];
     let scheduledFor: Date | null = null;
@@ -630,17 +665,10 @@ export async function planStrategy(
 
     const isFuture =
       scheduledFor !== null && scheduledFor.getTime() > Date.now();
-    const canSchedule = isFuture && account.canPublish;
+    const canSchedule = isFuture;
 
     if (scheduledFor && !isFuture) {
       notes.push("The planned time has passed, so a draft was created.");
-    }
-
-    if (!account.canPublish) {
-      notes.push(
-        account.publishUnavailableReason ??
-          "This account is not ready to publish, so a draft was created.",
-      );
     }
 
     const requestedAssetIds = slot.mediaAttachments.map((item) => item.contentAssetId);
@@ -662,18 +690,29 @@ export async function planStrategy(
       const availableIds = new Set(available.map((asset) => asset.id));
       mediaAssetIds = requestedAssetIds
         .filter((id) => availableIds.has(id))
-        .slice(0, maxImagesForPlatform(platform));
+        .slice(0, maxImages);
 
       if (mediaAssetIds.length !== requestedAssetIds.length) {
         notes.push(
-          "Some selected media is unavailable, expired, or exceeds this platform's image limit, so only eligible media was used.",
+          "Some selected media is unavailable, expired, or exceeds the image limit shared by your connected accounts, so only eligible media was used.",
         );
       }
     }
 
-    const fitted = fitCaptionToPlatform(slot.caption, platform);
+    // Fit the caption for every target platform. The shared body is the primary
+    // version and per-account overrides keep each platform inside its own limit.
+    const fittedByAccount = targets.map((account) => ({
+      account,
+      fitted: fitCaptionToPlatform(slot.caption, account.platform),
+    }));
+    const primary =
+      fittedByAccount.find(({ fitted }) => fitted.text.trim().length > 0) ??
+      fittedByAccount[0]!;
+    const hasCopy = fittedByAccount.some(
+      ({ fitted }) => fitted.text.trim().length > 0,
+    );
 
-    if (!fitted.text.trim() && mediaAssetIds.length === 0) {
+    if (!hasCopy && mediaAssetIds.length === 0) {
       await prisma.strategySlot.update({
         where: { id: slot.id },
         data: {
@@ -698,7 +737,7 @@ export async function planStrategy(
             data: {
               userId,
               brandId: strategy.brandId,
-              body: fitted.text,
+              body: primary.fitted.text,
               status: canSchedule ? "SCHEDULED" : "DRAFT",
               scheduledFor: scheduledForValue,
               scheduledTimezone: scheduledForValue
@@ -711,14 +750,16 @@ export async function planStrategy(
                 })),
               },
               publications: {
-                create: {
+                create: fittedByAccount.map(({ account, fitted }) => ({
                   socialAccount: { connect: { id: account.id } },
                   platform: account.platform,
                   accountHandle: account.handle,
-                  bodyOverride: null,
-                  idempotencyKey,
+                  bodyOverride:
+                    fitted.text === primary.fitted.text ? null : fitted.text,
+                  idempotencyKey: `${idempotencyKey}:${account.id}`,
                   status: "PENDING",
-                },
+                  maxAttempts: 5,
+                })),
               },
             },
             select: { id: true },
@@ -737,6 +778,7 @@ export async function planStrategy(
       );
 
       result.created += 1;
+      monthPostCount += 1;
 
       if (canSchedule) result.scheduled += 1;
       else result.drafts += 1;
@@ -746,8 +788,13 @@ export async function planStrategy(
       }
     } catch (error) {
       if (isUniqueConstraintError(error)) {
-        const existing = await prisma.postPublication.findUnique({
-          where: { idempotencyKey },
+        const existing = await prisma.postPublication.findFirst({
+          where: {
+            OR: [
+              { idempotencyKey },
+              { idempotencyKey: { startsWith: `${idempotencyKey}:` } },
+            ],
+          },
           select: { postId: true },
         });
 

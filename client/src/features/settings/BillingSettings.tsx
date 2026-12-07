@@ -10,7 +10,7 @@ const COMING_SOON = [
   {
     icon: CreditCard,
     title: "Plans and payments",
-    body: "Monthly and yearly plans with checkout handled by a payment provider.",
+    body: "Monthly at $5 or Pro at $19/month, with checkout handled by Polar.",
   },
   {
     icon: Clock,
@@ -80,6 +80,32 @@ export function BillingSettings() {
           </section>
         ))}
       </div>
+
+      <section className="rounded-2xl border border-cream-300 bg-white p-6 sm:p-8">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <p className="text-xs font-medium uppercase tracking-[0.12em] text-ink-950/40">Planned pricing</p>
+            <h2 className="mt-1 font-display text-2xl font-bold tracking-tight">Monthly plans</h2>
+          </div>
+          <span className="rounded-full bg-cream-100 px-3 py-1 text-xs font-semibold text-brand-700">After preview</span>
+        </div>
+        <div className="mt-5 grid gap-4 md:grid-cols-2">
+          {[
+            { name: "Monthly", price: "$5", limits: ["100 posts each month", "40 listening keywords", "Up to 5 social accounts"] },
+            { name: "Pro", price: "$19", limits: ["500 posts each month", "100 listening keywords", "Up to 5 social accounts"] },
+          ].map((plan) => (
+            <div key={plan.name} className="rounded-xl border border-cream-300 p-5">
+              <div className="flex items-baseline justify-between gap-3">
+                <h3 className="font-display text-xl font-bold">{plan.name}</h3>
+                <p><span className="text-2xl font-bold">{plan.price}</span><span className="text-sm text-ink-950/45"> / month</span></p>
+              </div>
+              <ul className="mt-4 space-y-2 text-sm text-ink-950/60">
+                {plan.limits.map((limit) => <li key={limit} className="flex items-center gap-2"><Check className="h-4 w-4 text-brand-600" />{limit}</li>)}
+              </ul>
+            </div>
+          ))}
+        </div>
+      </section>
 
       <p className="text-xs text-ink-950/45">
         Payments will launch later. Until then this page does nothing — there is

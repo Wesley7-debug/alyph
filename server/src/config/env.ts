@@ -16,6 +16,12 @@ if (!Number.isInteger(port) || port <= 0) {
 }
 
 const isProd = nodeEnv === "production";
+const polarServer = process.env.POLAR_SERVER?.trim() || "sandbox";
+
+if (polarServer !== "sandbox" && polarServer !== "production") {
+  console.error("POLAR_SERVER must be sandbox or production.");
+  process.exit(1);
+}
 
 // Keep local development private; production containers can override the host.
 const host =
@@ -433,6 +439,49 @@ try {
   process.exit(1);
 }
 
+/**
+ * Complimentary access is an env-only allowlist for design partners and a
+ * time-boxed test. Matching verified emails receive a paid plan without a
+ * Polar checkout until the expiry date, so it can be granted and revoked
+ * without a database migration or a manual subscription row.
+ */
+const freeAccessEmails = (process.env.FREE_ACCESS_EMAILS ?? "")
+  .split(",")
+  .map((email) => email.trim().toLowerCase())
+  .filter(Boolean);
+
+for (const email of freeAccessEmails) {
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    console.error(`FREE_ACCESS_EMAILS contains an invalid email: ${email}`);
+    process.exit(1);
+  }
+}
+
+const freeAccessUntilRaw = process.env.FREE_ACCESS_UNTIL?.trim() || null;
+let freeAccessUntil: Date | null = null;
+
+if (freeAccessUntilRaw) {
+  const parsed = new Date(freeAccessUntilRaw);
+
+  if (Number.isNaN(parsed.getTime())) {
+    console.error("FREE_ACCESS_UNTIL must be a valid ISO date.");
+    process.exit(1);
+  }
+
+  freeAccessUntil = parsed;
+}
+
+const freeAccessPlanRaw = (
+  process.env.FREE_ACCESS_PLAN ?? "pro"
+)
+  .trim()
+  .toLowerCase();
+
+if (freeAccessPlanRaw !== "monthly" && freeAccessPlanRaw !== "pro") {
+  console.error("FREE_ACCESS_PLAN must be monthly or pro.");
+  process.exit(1);
+}
+
 export const env = {
   NODE_ENV: nodeEnv as "development" | "test" | "production",
   HOST: host,
@@ -472,5 +521,13 @@ export const env = {
   AI_BASE_URL: aiBaseUrl,
   AI_TIMEOUT_MS: aiTimeoutMs,
   AI_JSON_MODE: aiJsonModeRaw === "true",
+  POLAR_ACCESS_TOKEN: process.env.POLAR_ACCESS_TOKEN?.trim() || null,
+  POLAR_WEBHOOK_SECRET: process.env.POLAR_WEBHOOK_SECRET?.trim() || null,
+  POLAR_MONTHLY_PRODUCT_ID: process.env.POLAR_MONTHLY_PRODUCT_ID?.trim() || null,
+  POLAR_PRO_PRODUCT_ID: process.env.POLAR_PRO_PRODUCT_ID?.trim() || null,
+  POLAR_SERVER: polarServer as "sandbox" | "production",
+  FREE_ACCESS_EMAILS: freeAccessEmails,
+  FREE_ACCESS_UNTIL: freeAccessUntil,
+  FREE_ACCESS_PLAN: freeAccessPlanRaw as "monthly" | "pro",
   isProd,
 };

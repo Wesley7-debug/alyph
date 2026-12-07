@@ -8,6 +8,7 @@ import type {
 } from "@alyph/shared";
 import { env } from "../../config/env";
 import { HttpError } from "../../infrastructure/errors/http-error";
+import { assertBillingLimit } from "../billing/billing.service";
 import { logger } from "../../infrastructure/logging/logger";
 import { hasAnyScope } from "../../infrastructure/security/oauth-scopes";
 import { prisma } from "../../infrastructure/database/prisma";
@@ -682,6 +683,10 @@ export async function completeXAuthorization(
         },
       },
     });
+    if (!existing) {
+      const connectedCount = await prisma.socialAccount.count({ where: { userId: stateRow.userId } });
+      await assertBillingLimit(stateRow.userId, "socialAccounts", connectedCount);
+    }
 
     await prisma.$transaction([
       ...(existing && existing.did !== did

@@ -14,6 +14,7 @@ import type {
 } from "@alyph/shared";
 import { PLATFORMS, platformTextLength } from "@alyph/shared";
 import { HttpError } from "../../infrastructure/errors/http-error";
+import { assertBillingLimit } from "../billing/billing.service";
 import { prisma } from "../../infrastructure/database/prisma";
 import { getSocialAccountPublishStates } from "../social-accounts/social-accounts.service";
 import { getPlatformSpec } from "../core/strategies/intelligence/platform-intelligence";
@@ -560,6 +561,11 @@ export async function createPost(
   userId: string,
   input: PostInput,
 ): Promise<Post> {
+  const monthStart = new Date();
+  monthStart.setUTCDate(1);
+  monthStart.setUTCHours(0, 0, 0, 0);
+  const postsThisMonth = await prisma.post.count({ where: { userId, createdAt: { gte: monthStart } } });
+  await assertBillingLimit(userId, "posts", postsThisMonth);
   await assertBrand(userId, input.brandId);
 
   const publications = input.publications ?? [];
@@ -591,6 +597,9 @@ export async function createPost(
             accountHandle: account.handle,
             bodyOverride: publication.body ?? null,
             idempotencyKey: randomUUID(),
+            // Give transient platform outages (5xx / 429) more room to recover
+            // before a delivery is marked failed.
+            maxAttempts: 5,
           };
         }),
       },

@@ -177,6 +177,12 @@ export function PostDetailPanel({
             <h2 className="mt-1 truncate font-display text-xl font-bold tracking-[-0.03em]">
               {post?.brandName ?? "Loading post"}
             </h2>
+            {loading ? (
+              <p className="mt-1 flex items-center gap-1 text-[10px] text-ink-950/40">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                Refreshing
+              </p>
+            ) : null}
           </div>
           <Button
             type="button"
@@ -190,7 +196,7 @@ export function PostDetailPanel({
         </header>
 
         <div className="space-y-5 p-4 sm:p-5">
-          {loading && !post ? (
+          {!post && !error ? (
             <div className="space-y-3">
               <div className="h-7 w-32 animate-pulse rounded-full bg-cream-100" />
               <div className="h-28 animate-pulse rounded-xl bg-cream-100" />
@@ -315,7 +321,7 @@ export function PostDetailPanel({
                               {publication.attempts}/
                               {publication.maxAttempts} attempts
                               {publication.nextAttemptAt
-                                ? ` · retry ${formatPostSchedule(
+                                ? ` · auto-retry ${formatPostSchedule(
                                     publication.nextAttemptAt,
                                     post.scheduledTimezone ?? timezone,
                                   )}`

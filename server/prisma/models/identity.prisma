@@ -21,6 +21,11 @@ model User {
   notifyApprovals       Boolean @default(true)
   notifyFailures        Boolean @default(true)
 
+  billingSubscription BillingSubscription?
+  polarWebhookEvents  PolarWebhookEvent[]
+  billingCheckoutAttempts BillingCheckoutAttempt[]
+  billingAuditEvents BillingAuditEvent[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -43,6 +48,65 @@ model User {
   agentPolicy       AgentPolicy?
   agentTasks        AgentTask[]
   agentActions      AgentAction[]
+}
+
+model BillingSubscription {
+  id                     String   @id @default(cuid())
+  userId                 String   @unique
+  user                   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  polarCustomerId        String?  @unique
+  polarSubscriptionId    String?  @unique
+  polarProductId         String?
+  polarModifiedAt        DateTime?
+  plan                   String   @default("free")
+  status                 String   @default("free")
+  recurringInterval      String?
+  currentPeriodStart     DateTime?
+  currentPeriodEnd       DateTime?
+  endedAt                DateTime?
+  cancelAtPeriodEnd      Boolean  @default(false)
+  updatedAt              DateTime @updatedAt
+  createdAt              DateTime @default(now())
+}
+
+model PolarWebhookEvent {
+  id          String   @id
+  type        String
+  userId      String?
+  user        User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  processedAt DateTime @default(now())
+  createdAt   DateTime @default(now())
+
+  @@index([userId, createdAt])
+}
+
+model BillingCheckoutAttempt {
+  id             String   @id @default(cuid())
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  idempotencyKey String
+  plan           String
+  checkoutId     String?  @unique
+  checkoutUrl    String?
+  lockedAt       DateTime?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, createdAt])
+}
+
+model BillingAuditEvent {
+  id          String   @id @default(cuid())
+  userId      String?
+  user        User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  source      String
+  action      String
+  resourceId  String?
+  details     Json     @default("{}")
+  createdAt   DateTime @default(now())
+
+  @@index([userId, createdAt])
 }
 
 /// The business identity Alyph writes for. One Alyph user owns exactly one

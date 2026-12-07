@@ -97,7 +97,10 @@ export function PostsPage() {
     calendarFilters,
     view === "calendar",
   );
-  const detailQuery = usePost(selectedPostId);
+  const detailQuery = usePost(selectedPostId, {
+    // Keep retry/publishing progress visible while the panel is open.
+    refetchInterval: selectedPostId ? 10_000 : false,
+  });
 
   function openComposer(post: Post | null, initialDayKey?: string | null) {
     setComposer({

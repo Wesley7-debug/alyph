@@ -6,6 +6,7 @@ import type {
 } from "@alyph/shared";
 import { env } from "../../config/env";
 import { HttpError } from "../../infrastructure/errors/http-error";
+import { assertBillingLimit } from "../billing/billing.service";
 import { logger } from "../../infrastructure/logging/logger";
 import { prisma } from "../../infrastructure/database/prisma";
 import { getBlueskyOAuthClient } from "../../integrations/social-platforms/providers/bluesky/oauth-client";
@@ -252,6 +253,10 @@ export async function completeBlueskyAuthorization(
         },
       },
     });
+    if (!existingForUser) {
+      const connectedCount = await prisma.socialAccount.count({ where: { userId: stateRow.userId } });
+      await assertBillingLimit(stateRow.userId, "socialAccounts", connectedCount);
+    }
 
     const account = await prisma.$transaction(async (tx) => {
       const existingForDid = await tx.socialAccount.findUnique({

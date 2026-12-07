@@ -13,6 +13,7 @@ import {
 } from "@alyph/shared";
 import { HttpError } from "../../../infrastructure/errors/http-error";
 import { prisma } from "../../../infrastructure/database/prisma";
+import { assertBillingLimit } from "../../billing/billing.service";
 
 const MAX_KEYWORDS = 40;
 
@@ -159,8 +160,10 @@ export async function createKeyword(
   }
 
   const count = await prisma.listeningKeyword.count({
-    where: { brandId: brand.id },
+    where: { userId },
   });
+
+  await assertBillingLimit(userId, "keywords", count);
 
   if (count >= MAX_KEYWORDS) {
     throw new HttpError(

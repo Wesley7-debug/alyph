@@ -7,6 +7,7 @@ import { requestLogger } from "./middleware/request-logger";
 import "./integrations/ai/providers/register";
 import "./integrations/social-platforms/providers/register";
 import { apiRouter } from "./routes";
+import { billingWebhookRouter } from "./features/billing/billing.webhook.routes";
 
 export function createApp() {
   const app = express();
@@ -25,6 +26,9 @@ export function createApp() {
   );
 
   app.use(requestLogger);
+  // Polar signatures require the exact request bytes, so this route must be
+  // mounted before Express parses JSON bodies.
+  app.use("/api/webhooks/polar", express.raw({ type: "application/json", limit: "256kb" }), billingWebhookRouter);
   app.use(express.json({ limit: "1mb" }));
 
   app.use("/api", apiRouter);

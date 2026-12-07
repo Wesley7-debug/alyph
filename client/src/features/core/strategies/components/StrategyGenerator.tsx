@@ -35,6 +35,7 @@ export function StrategyGenerator({
         .filter(
           (account) =>
             account.status === "CONNECTED" &&
+            account.canPublish &&
             STRATEGY_PLATFORMS.includes(account.platform),
         )
         .map((account) => account.platform),
@@ -108,9 +109,10 @@ export function StrategyGenerator({
 
       {brandName && connectedPlatforms.length === 0 ? (
         <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-800">
-          Connect X, Bluesky or LinkedIn before generating a plan.{" "}
+          Turn on “Publish posts” for at least one connected account before
+          generating a plan.{" "}
           <Link to="/dashboard/accounts" className="font-semibold underline">
-            Connect an account
+            Open accounts
           </Link>
         </div>
       ) : null}
@@ -188,6 +190,10 @@ export function StrategyGenerator({
               );
             })}
           </div>
+          <p className="mt-1.5 text-[11px] leading-relaxed text-ink-950/40">
+            Every generated post is delivered to all connected accounts with
+            “Publish posts” turned on. Turn an account off to exclude it.
+          </p>
         </div>
 
         <div>
@@ -214,7 +220,8 @@ export function StrategyGenerator({
               profile, content library, recent delivery outcomes and connected
               platforms to decide what to publish. It does not invent engagement
           metrics, and media is selected deterministically from unused and
-          underused relevant assets.
+          underused relevant assets. Generated posts go to every account with
+          “Publish posts” on, so one plan can cover all of your channels.
         </div>
 
         {mutation.error ? (
