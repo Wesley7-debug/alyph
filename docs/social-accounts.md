@@ -522,6 +522,8 @@ Required server variables:
 | `NEON_AUTH_BASE_URL` | Managed Better Auth base URL |
 | `TOKEN_ENCRYPTION_KEY` | Base64/hex 32-byte AES-256-GCM key |
 | `BSKY_OAUTH_SCOPE` | OAuth scope; defaults to `atproto transition:generic` |
+| `BSKY_OAUTH_REDIRECT_URI` | Bluesky callback. Defaults to the loopback `http://127.0.0.1:<port>/api/oauth/bluesky/callback`; production sets its own public HTTPS URL |
+| `BSKY_OAUTH_CLIENT_METADATA_URL` | Optional override of the discoverable `client_id`; defaults to `<callback origin>/api/oauth/bluesky/client-metadata.json` |
 | `X_CLIENT_ID` | X OAuth 2.0 client ID |
 | `X_CLIENT_SECRET` | Matching confidential-app secret; leave empty for public PKCE apps |
 | `X_OAUTH_REDIRECT_URI` | Public HTTPS X callback, exactly matching the X portal |
@@ -584,13 +586,27 @@ ngrok page.
 
 ## Production notes
 
-The current client is an AT Protocol loopback client for local development, as
-requested. Production must use a confidential client with:
+Development uses the AT Protocol loopback client, which is why the default
+callback is `http://127.0.0.1:<port>/api/oauth/bluesky/callback`. A loopback
+callback makes the browser hand the code to whatever host owns that port, so it
+cannot be used from a hosted deployment: after consent Bluesky would send the
+browser to `127.0.0.1` on the visitor's own machine instead of the API.
 
-- A public HTTPS client metadata URL.
-- A public HTTPS callback URL.
-- A private JWK and key ID for `private_key_jwt`.
-- The same encrypted session/state stores.
+Production therefore sets a public callback, which turns Alyph into a
+discoverable web client:
+
+```text
+BSKY_OAUTH_REDIRECT_URI=https://<api-host>/api/oauth/bluesky/callback
+```
+
+With that set, `oauth-client.ts` publishes discoverable metadata whose
+`client_id` is `<api-host>/api/oauth/bluesky/client-metadata.json` — Bluesky
+fetches that exact URL, so it must be public, return `200 application/json` with
+no redirect, and describe the same redirect URI. The client is public
+(`token_endpoint_auth_method: "none"`), with PKCE, DPoP and PAR providing the
+protection a hosted service has no client secret to add. Everything else — the
+encrypted state/session stores and the redirect back to `WEB_ORIGIN`
+`/dashboard/accounts` — is unchanged.
 
 Also replace `requestLocalLock` with a distributed lock before running multiple
 API instances. The local lock only serializes refreshes inside one process.

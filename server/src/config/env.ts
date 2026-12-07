@@ -163,7 +163,46 @@ if (
   process.exit(1);
 }
 
-const blueskyOAuthRedirectUri = `http://127.0.0.1:${port}/api/oauth/bluesky/callback`;
+// Loopback is the AT Protocol development client: after consent the browser
+// hands the code back to this machine, so it only works while the API is the
+// browser's own machine. Production sets a public HTTPS callback instead, which
+// turns the client into a discoverable web client (see oauth-client.ts).
+const blueskyOAuthRedirectUri =
+  process.env.BSKY_OAUTH_REDIRECT_URI?.trim() ||
+  `http://127.0.0.1:${port}/api/oauth/bluesky/callback`;
+const blueskyOAuthMetadataUrl =
+  process.env.BSKY_OAUTH_CLIENT_METADATA_URL?.trim() || null;
+
+function isLoopbackUrl(url: URL): boolean {
+  return (
+    url.protocol === "http:" &&
+    ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)
+  );
+}
+
+function assertOAuthUrl(name: string, value: string): void {
+  try {
+    const url = new URL(value);
+
+    // Anything but a loopback callback must be HTTPS.
+    if (!isLoopbackUrl(url) && url.protocol !== "https:") {
+      throw new Error("insecure");
+    }
+    if (isLoopbackUrl(url) && url.protocol !== "http:") {
+      throw new Error("loopback must be http");
+    }
+  } catch {
+    console.error(
+      `${name} must be an absolute URL: HTTPS, or http://127.0.0.1 for a local callback.`,
+    );
+    process.exit(1);
+  }
+}
+
+assertOAuthUrl("BSKY_OAUTH_REDIRECT_URI", blueskyOAuthRedirectUri);
+if (blueskyOAuthMetadataUrl) {
+  assertOAuthUrl("BSKY_OAUTH_CLIENT_METADATA_URL", blueskyOAuthMetadataUrl);
+}
 
 const xClientId = process.env.X_CLIENT_ID?.trim() || null;
 const xClientSecret = process.env.X_CLIENT_SECRET?.trim() || null;
@@ -406,6 +445,7 @@ export const env = {
   TOKEN_ENCRYPTION_KEY: tokenEncryptionKey,
   BSKY_OAUTH_SCOPE: blueskyOAuthScope,
   BSKY_OAUTH_REDIRECT_URI: blueskyOAuthRedirectUri,
+  BSKY_OAUTH_CLIENT_METADATA_URL: blueskyOAuthMetadataUrl,
   X_CLIENT_ID: xClientId,
   X_CLIENT_SECRET: xClientSecret,
   X_OAUTH_REDIRECT_URI: xOauthRedirectUri,
