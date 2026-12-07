@@ -66,3 +66,37 @@ export async function stopWorkers(): Promise<void> {
   stopAgentWorker = null;
   await Promise.all(stops.map((stop) => stop()));
 }
+
+const WORKER_RESTART_TIMEOUT_MS = 60_000;
+let restartingWorkers = false;
+
+/**
+ * Stops and starts every in-process loop. Used by keep-alive recovery when a
+ * durable heartbeat proves a loop is stale. The guard prevents two overlapping
+ * restarts; durable queues still deduplicate any work the loops reclaim.
+ */
+export async function restartWorkers(reason: string): Promise<void> {
+  if (restartingWorkers) return;
+
+  restartingWorkers = true;
+  log.warn("Restarting background workers", { reason });
+
+  try {
+    const timeout = new Promise<never>((_, reject) => {
+      const timer = setTimeout(() => {
+        reject(
+          new Error(
+            `WORKER_RESTART_TIMEOUT: workers did not stop within ${WORKER_RESTART_TIMEOUT_MS}ms.`,
+          ),
+        );
+      }, WORKER_RESTART_TIMEOUT_MS);
+      timer.unref();
+    });
+
+    await Promise.race([stopWorkers(), timeout]);
+    startWorkers();
+    log.info("Background workers restarted", { reason });
+  } finally {
+    restartingWorkers = false;
+  }
+}

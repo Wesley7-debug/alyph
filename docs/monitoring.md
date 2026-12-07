@@ -175,19 +175,32 @@ The dashboard derives active alerts from:
 - missing or late external pings;
 - a failed verification pass.
 
-Recovery is deliberately conservative. Monitoring never blindly restarts a
-worker and never creates a duplicate job. Existing safety mechanisms remain in
-charge:
+Recovery stays conservative. Monitoring never creates a duplicate job, and a
+restart is only triggered when a durable heartbeat proves that an enabled
+in-process loop is stalled:
+
+- a heartbeat row is `STOPPED` or missing, or
+- no heartbeat exists for more than three expected intervals while no job is
+  currently in flight.
+
+After a keep-alive ping, the API verifies worker heartbeats, records a
+`WORKER_RESTART` monitoring event, and then stops and starts the in-process
+loops. The cooldown is `KEEP_ALIVE_INTERVAL_MS` (default 10 minutes) and is
+stored as that event, so a process restart cannot bypass it. Disabled workers
+and task rows with no work are never recovery candidates. A verification that
+cannot complete (for example, the database is unreachable) never triggers a
+restart.
+
+Existing safety mechanisms remain in charge of the data itself:
 
 - `PostPublication` uses atomic claims, leases and `NEEDS_REVIEW` for ambiguous
   provider calls;
 - `AgentTask` uses leases, per-brand concurrency keys and retry limits;
 - publishing and agent operations are idempotent or explicitly require review.
 
-If a worker is marked failed, inspect its last error and the queue first. A
-process restart is safe for the in-process loops, but a stuck publishing or
-agent job should be recovered through its lease/retry path rather than by
-re-enqueueing the same work.
+If a worker is marked failed, inspect its last error and the queue first. Queue
+and task failures are usually recovered through their lease/retry path rather
+than by re-enqueueing the same work.
 
 ### What resumes after an API restart or deploy
 

@@ -8,6 +8,7 @@ import {
   recordKeepAlivePing,
   runWorkerHealthCheck,
 } from "../monitoring/monitoring.service";
+import { recoverStalledWorkers } from "../../workers/worker-recovery";
 
 const log = logger.child({ module: "health" });
 
@@ -90,14 +91,47 @@ export const getKeepAlive: RequestHandler = async (req, res) => {
   res.json(body);
 
   setImmediate(() => {
-    void runWorkerHealthCheck({
-      source: "keep-alive",
-      pingId: ping.id,
-    }).catch((error: unknown) => {
-      log.error("Keep-alive worker verification failed to start", {
-        pingId: ping.id,
-        error: error instanceof Error ? error.message : error,
-      });
-    });
+    void verifyKeepAliveWorkers(ping.id);
   });
 };
+
+/**
+ * Runs after the ping response: verify durable worker heartbeats and restart
+ * the in-process loops only when one is provably stalled. A verification that
+ * cannot complete (usually a database problem) never triggers a restart.
+ */
+async function verifyKeepAliveWorkers(pingId: string): Promise<void> {
+  try {
+    const check = await runWorkerHealthCheck({
+      source: "keep-alive",
+      pingId,
+    });
+
+    if (check.error) {
+      log.warn("Skipping worker recovery because verification failed", {
+        pingId,
+        error: check.error,
+      });
+      return;
+    }
+
+    log.info("Keep-alive worker verification completed", {
+      pingId,
+      status: check.status,
+    });
+
+    await recoverStalledWorkers("keep-alive");
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+
+    if (message.startsWith("WORKER_RESTART_TIMEOUT")) {
+      log.error(
+        "Worker restart timed out; exiting so Render can restart the service",
+        { pingId, error: message },
+      );
+      process.exit(1);
+    }
+
+    log.error("Keep-alive worker verification failed", { pingId, error: message });
+  }
+}
