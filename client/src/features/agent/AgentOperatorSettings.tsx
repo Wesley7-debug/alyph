@@ -1,5 +1,6 @@
 import { Activity, Bot, Radio } from "lucide-react";
 import { Button } from "../../components/ui/Button";
+import { cn } from "../../lib/utils";
 import { AgentProposals } from "./AgentProposals";
 import { useAgent } from "./useAgent";
 
@@ -38,16 +39,30 @@ export function AgentOperatorSettings() {
               Keep watch on connected accounts, research configured conversations, learn from performance, and take supported publishing and reply actions under your Autopilot permissions.
             </p>
           </div>
-          <label className="flex shrink-0 items-center gap-2 text-sm font-medium text-ink-950">
-            <input
-              type="checkbox"
-              checked={policy.enabled}
+          <div className="flex shrink-0 items-center gap-2">
+            <span className="text-sm font-medium text-ink-950">
+              {policy.enabled ? "On" : "Off"}
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={policy.enabled}
+              aria-label="Continuous AI operator"
               disabled={!runtime.enabled || updatePolicy.isPending}
-              onChange={(event) => updatePolicy.mutate({ enabled: event.target.checked })}
-              className="h-4 w-4 rounded border-cream-300 text-brand-600 focus:ring-brand-500"
-            />
-            On
-          </label>
+              onClick={() => updatePolicy.mutate({ enabled: !policy.enabled })}
+              className={cn(
+                "relative h-6 w-11 shrink-0 rounded-full transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50",
+                policy.enabled ? "bg-brand-600" : "bg-cream-300",
+              )}
+            >
+              <span
+                className={cn(
+                  "absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white transition-transform",
+                  policy.enabled && "translate-x-5",
+                )}
+              />
+            </button>
+          </div>
         </div>
 
         <div className="mt-5 grid gap-3 border-t border-cream-200 pt-4 sm:grid-cols-3">
