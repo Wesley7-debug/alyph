@@ -219,6 +219,24 @@ export async function publishReply(
     );
   }
 
+  // Two paths can reach this point for one conversation: the listening worker
+  // and the agent. Only one of them may ever publish.
+  const inFlight = await prisma.engagementReply.findFirst({
+    where: {
+      engagementItemId: item.id,
+      id: { not: reply.id },
+      status: "PUBLISHING",
+    },
+    select: { id: true },
+  });
+  if (inFlight) {
+    throw new HttpError(
+      409,
+      "A reply for this conversation is already being published. Refresh before trying again.",
+      "ENGAGEMENT_PUBLISH_IN_PROGRESS",
+    );
+  }
+
   const claimed = await prisma.engagementReply.updateMany({
     where: {
       id: reply.id,
@@ -227,7 +245,6 @@ export async function publishReply(
     },
     data: { status: "PUBLISHING", automatic: options.automatic ?? false },
   });
-
   if (claimed.count !== 1) {
     throw new HttpError(
       409,
