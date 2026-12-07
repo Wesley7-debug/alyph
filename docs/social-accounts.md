@@ -522,7 +522,7 @@ Required server variables:
 | `NEON_AUTH_BASE_URL` | Managed Better Auth base URL |
 | `TOKEN_ENCRYPTION_KEY` | Base64/hex 32-byte AES-256-GCM key |
 | `BSKY_OAUTH_SCOPE` | OAuth scope; defaults to `atproto transition:generic` |
-| `BSKY_OAUTH_REDIRECT_URI` | Bluesky callback. Defaults to the loopback `http://127.0.0.1:<port>/api/oauth/bluesky/callback`; production sets its own public HTTPS URL |
+| `BSKY_OAUTH_REDIRECT_URI` | Bluesky callback. Defaults to `https://$RENDER_EXTERNAL_HOSTNAME/api/oauth/bluesky/callback` on Render and to the loopback `http://127.0.0.1:<port>/api/oauth/bluesky/callback` elsewhere |
 | `BSKY_OAUTH_CLIENT_METADATA_URL` | Optional override of the discoverable `client_id`; defaults to `<callback origin>/api/oauth/bluesky/client-metadata.json` |
 | `X_CLIENT_ID` | X OAuth 2.0 client ID |
 | `X_CLIENT_SECRET` | Matching confidential-app secret; leave empty for public PKCE apps |
@@ -592,8 +592,9 @@ callback makes the browser hand the code to whatever host owns that port, so it
 cannot be used from a hosted deployment: after consent Bluesky would send the
 browser to `127.0.0.1` on the visitor's own machine instead of the API.
 
-Production therefore sets a public callback, which turns Alyph into a
-discoverable web client:
+Production therefore uses a public callback, which turns Alyph into a
+discoverable web client. On Render it is derived automatically from
+`RENDER_EXTERNAL_HOSTNAME`, and can be pinned explicitly:
 
 ```text
 BSKY_OAUTH_REDIRECT_URI=https://<api-host>/api/oauth/bluesky/callback

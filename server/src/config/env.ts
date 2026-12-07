@@ -167,9 +167,14 @@ if (
 // hands the code back to this machine, so it only works while the API is the
 // browser's own machine. Production sets a public HTTPS callback instead, which
 // turns the client into a discoverable web client (see oauth-client.ts).
+const blueskyRenderHostname = process.env.RENDER_EXTERNAL_HOSTNAME?.trim();
 const blueskyOAuthRedirectUri =
   process.env.BSKY_OAUTH_REDIRECT_URI?.trim() ||
-  `http://127.0.0.1:${port}/api/oauth/bluesky/callback`;
+  // Render publishes this for web services, which is exactly the origin the
+  // browser must come back to after Bluesky consent.
+  (blueskyRenderHostname
+    ? `https://${blueskyRenderHostname}/api/oauth/bluesky/callback`
+    : `http://127.0.0.1:${port}/api/oauth/bluesky/callback`);
 const blueskyOAuthMetadataUrl =
   process.env.BSKY_OAUTH_CLIENT_METADATA_URL?.trim() || null;
 
