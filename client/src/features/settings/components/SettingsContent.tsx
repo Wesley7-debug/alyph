@@ -7,6 +7,7 @@ import { PreferencesForm } from "./PreferencesForm";
 import { ProfileForm } from "./ProfileForm";
 import { useSettings } from "../useSettings";
 import type { SettingsSection } from "./SettingsNav";
+import { BillingSettings } from "../BillingSettings";
 
 function messageOf(error: unknown): string | null {
   return error instanceof Error && error.message ? error.message : null;
@@ -31,6 +32,8 @@ export function SettingsContent({
     content = <BrandsSettings />;
   } else if (activeSection === "agent") {
     content = <AgentOperatorSettings />;
+  } else if (activeSection === "billing") {
+    content = <BillingSettings />;
   } else if (query.isPending) {
     content = (
       <section className="flex min-h-[280px] items-center justify-center rounded-2xl border border-cream-300 bg-white p-6">

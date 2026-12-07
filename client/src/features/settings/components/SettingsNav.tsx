@@ -3,10 +3,11 @@ import {
   Palette,
   SlidersHorizontal,
   UserRound,
+  CreditCard,
 } from "lucide-react";
 import { cn } from "../../../lib/utils";
 
-export type SettingsSection = "preferences" | "profile" | "brands" | "agent";
+export type SettingsSection = "preferences" | "profile" | "brands" | "agent" | "billing";
 
 export const SETTINGS_SECTIONS: Array<{
   id: SettingsSection;
@@ -37,6 +38,12 @@ export const SETTINGS_SECTIONS: Array<{
     title: "AI operator",
     description: "Continuous research and autonomy",
     icon: Bot,
+  },
+  {
+    id: "billing",
+    title: "Plan & billing",
+    description: "Plan, usage and payments",
+    icon: CreditCard,
   },
 ];
 
