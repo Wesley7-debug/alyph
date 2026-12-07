@@ -55,7 +55,7 @@ Billing tables are added in `server/prisma/migrations/20261207120000_polar_billi
 npm run db:deploy
 ```
 
-The Billing section under Settings shows current plan, limits and usage, billing activity, checkout status, and a Polar customer portal link. Polar handles card entry, invoices, and transactional payment receipts. A successful checkout redirect only starts a status refresh; the signed webhook remains authoritative.
+The Billing section under Settings is intentionally paused for the current test phase and shows a coming-soon panel, so it makes no billing API calls. The server-side module, entitlement checks, webhook, and migration are already in place. When the UI is switched on it can show current plan, limits and usage, billing activity, checkout status, and a Polar customer portal link. Polar handles card entry, invoices, and transactional payment receipts. A successful checkout redirect only starts a status refresh; the signed webhook remains authoritative.
 
 ## Complimentary access (time-boxed test)
 
