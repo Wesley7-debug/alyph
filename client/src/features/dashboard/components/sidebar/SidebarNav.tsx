@@ -10,7 +10,7 @@ export function SidebarNav({
   onNavigate?: () => void;
 }) {
   return (
-    <nav className="space-y-6" aria-label="Dashboard">
+    <nav className="space-y-5" aria-label="Dashboard">
       {dashboardNavigation.map((section) => {
         const items = section.items.filter(
           (item) => !item.adminOnly || isAdmin,
@@ -32,7 +32,7 @@ export function SidebarNav({
                   onClick={onNavigate}
                   className={({ isActive }) =>
                     cn(
-                      "group flex h-10 items-center gap-2.5 rounded-xl px-3 text-[13px] font-medium transition",
+                      "group flex h-11 items-center gap-2.5 rounded-xl px-2.5 text-[13px] font-medium transition",
                       isActive
                         ? "bg-brand-600 text-white shadow-[0_10px_24px_-14px_rgba(122,30,51,0.8)]"
                         : "text-ink-950/55 hover:bg-white hover:text-ink-950",
@@ -41,7 +41,16 @@ export function SidebarNav({
                 >
                   {({ isActive }) => (
                     <>
-                      <Icon className="h-4 w-4" strokeWidth={1.8} />
+                      <span
+                        className={cn(
+                          "grid h-7 w-7 shrink-0 place-items-center rounded-lg transition",
+                          isActive
+                            ? "bg-white/15 text-white"
+                            : "bg-cream-100 text-ink-950/40 group-hover:bg-cream-50 group-hover:text-ink-950/70",
+                        )}
+                      >
+                        <Icon className="h-4 w-4" strokeWidth={1.8} />
+                      </span>
                       <span className="truncate">{label}</span>
                       <span
                         className={cn(

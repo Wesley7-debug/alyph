@@ -28,6 +28,23 @@ export function DashboardShell({
     setSidebarOpen(false);
   }, [location.pathname]);
 
+  useEffect(() => {
+    if (!sidebarOpen) return;
+
+    const previousOverflow = document.body.style.overflow;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSidebarOpen(false);
+    };
+
+    document.body.style.overflow = "hidden";
+    window.addEventListener("keydown", closeOnEscape);
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [sidebarOpen]);
+
   return (
     <div className="min-h-screen bg-cream-100 text-ink-950">
       <DashboardSidebar
@@ -43,7 +60,7 @@ export function DashboardShell({
       {sidebarOpen && (
         <button
           type="button"
-          className="fixed inset-0 z-40 bg-brand-950/25 backdrop-blur-sm lg:hidden"
+          className="fixed inset-0 z-40 bg-brand-950/55 backdrop-blur-[3px] lg:hidden"
           onClick={() => setSidebarOpen(false)}
           aria-label="Close sidebar overlay"
         />
@@ -57,7 +74,7 @@ export function DashboardShell({
           isAdmin={isAdmin}
           onMenuOpen={() => setSidebarOpen(true)}
         />
-        <main className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+        <main className="mx-auto max-w-[1440px] px-3 py-4 pb-12 sm:px-6 sm:py-6 lg:px-8 lg:py-8">
           {children}
         </main>
       </div>
