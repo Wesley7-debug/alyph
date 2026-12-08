@@ -5,7 +5,7 @@ export const statusTone: Record<MonitoringStatus, string> = {
   DEGRADED: "border-amber-200 bg-amber-50 text-amber-800",
   FAILED: "border-red-200 bg-red-50 text-red-700",
   STOPPED: "border-slate-200 bg-slate-100 text-slate-600",
-  UNKNOWN: "border-sky-200 bg-sky-50 text-sky-700",
+  UNKNOWN: "border-brand-200 bg-brand-50 text-brand-700",
 };
 
 export const statusDot: Record<MonitoringStatus, string> = {
@@ -13,7 +13,7 @@ export const statusDot: Record<MonitoringStatus, string> = {
   DEGRADED: "bg-amber-500",
   FAILED: "bg-red-500",
   STOPPED: "bg-slate-400",
-  UNKNOWN: "bg-sky-500",
+  UNKNOWN: "bg-brand-500",
 };
 
 export function relativeTime(value: string | null): string {

@@ -14,7 +14,10 @@ export function LandingPage() {
   const user = useAuthStore((state) => state.user);
 
   return (
-    <div className="min-h-screen overflow-x-hidden bg-cream-100 text-ink-950">
+    <div
+      id="top"
+      className="min-h-screen overflow-x-hidden bg-cream-50 text-ink-950"
+    >
       <LandingHeader signedIn={Boolean(user)} />
       <main>
         <LandingHero />

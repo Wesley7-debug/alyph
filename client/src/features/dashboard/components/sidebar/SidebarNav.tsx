@@ -19,32 +19,44 @@ export function SidebarNav({
         if (items.length === 0) return null;
 
         return (
-        <div key={section.label}>
-          <p className="px-3 text-[10px] font-semibold uppercase tracking-[0.16em] text-ink-950/35">
-            {section.label}
-          </p>
-          <div className="mt-2 space-y-1">
-            {items.map(({ label, icon: Icon, to }) => (
-              <NavLink
-                key={to}
-                to={to}
-                end={to === "/dashboard"}
-                onClick={onNavigate}
-                className={({ isActive }) =>
-                  cn(
-                    "flex h-10 items-center gap-2.5 rounded-xl px-3 text-sm font-medium transition",
-                    isActive
-                      ? "bg-brand-600 text-white shadow-sm shadow-brand-600/20"
-                      : "text-ink-950/55 hover:bg-white hover:text-ink-950",
-                  )
-                }
-              >
-                <Icon className="h-4 w-4" />
-                {label}
-              </NavLink>
-            ))}
+          <div key={section.label}>
+            <p className="px-3 font-mono text-[9px] uppercase tracking-[0.2em] text-ink-950/30">
+              {section.label}
+            </p>
+            <div className="mt-2 space-y-1">
+              {items.map(({ label, icon: Icon, to }) => (
+                <NavLink
+                  key={to}
+                  to={to}
+                  end={to === "/dashboard"}
+                  onClick={onNavigate}
+                  className={({ isActive }) =>
+                    cn(
+                      "group flex h-10 items-center gap-2.5 rounded-xl px-3 text-[13px] font-medium transition",
+                      isActive
+                        ? "bg-brand-600 text-white shadow-[0_10px_24px_-14px_rgba(122,30,51,0.8)]"
+                        : "text-ink-950/55 hover:bg-white hover:text-ink-950",
+                    )
+                  }
+                >
+                  {({ isActive }) => (
+                    <>
+                      <Icon className="h-4 w-4" strokeWidth={1.8} />
+                      <span className="truncate">{label}</span>
+                      <span
+                        className={cn(
+                          "ml-auto h-1.5 w-1.5 rounded-full transition",
+                          isActive
+                            ? "bg-white"
+                            : "bg-transparent group-hover:bg-ink-950/15",
+                        )}
+                      />
+                    </>
+                  )}
+                </NavLink>
+              ))}
+            </div>
           </div>
-        </div>
         );
       })}
     </nav>

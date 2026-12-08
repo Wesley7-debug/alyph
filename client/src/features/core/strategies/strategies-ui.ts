@@ -15,7 +15,7 @@ export const STRATEGY_STATUS_LABELS: Record<StrategyStatus, string> = {
 
 export const STRATEGY_STATUS_STYLES: Record<StrategyStatus, string> = {
   PROPOSED: "border-amber-200 bg-amber-50 text-amber-700",
-  APPROVED: "border-sky-200 bg-sky-50 text-sky-700",
+  APPROVED: "border-brand-200 bg-brand-50 text-brand-700",
   PLANNED: "border-emerald-200 bg-emerald-50 text-emerald-700",
   COMPLETED: "border-cream-300 bg-cream-100 text-ink-950/60",
   ARCHIVED: "border-slate-200 bg-slate-50 text-slate-500",
@@ -30,7 +30,7 @@ export const SLOT_STATUS_LABELS: Record<StrategySlotStatus, string> = {
 
 export const SLOT_STATUS_STYLES: Record<StrategySlotStatus, string> = {
   PLANNED: "border-cream-300 bg-cream-100 text-ink-950/55",
-  READY: "border-sky-200 bg-sky-50 text-sky-700",
+  READY: "border-brand-200 bg-brand-50 text-brand-700",
   PUBLISHED: "border-emerald-200 bg-emerald-50 text-emerald-700",
   SKIPPED: "border-red-200 bg-red-50 text-red-700",
 };

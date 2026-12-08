@@ -29,7 +29,7 @@ function TrendChart({ points }: { points: AnalyticsTrendPoint[] }) {
                 title={`${point.label}: ${formatNumber(point.impressions)} impressions`}
               />
               <div
-                className="w-1/2 rounded-t bg-sky-400/90 transition group-hover:bg-sky-500"
+                className="w-1/2 rounded-t bg-brand-400/90 transition group-hover:bg-brand-500"
                 style={{
                   height: `${Math.max(3, (point.engagements / maxEngagements) * 100)}%`,
                 }}
@@ -72,7 +72,7 @@ export function AnalyticsTrend({ points, hasPosts }: AnalyticsTrendProps) {
             Impressions
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-sm bg-sky-400" />
+            <span className="h-2 w-2 rounded-sm bg-brand-400" />
             Engagements
           </span>
         </div>

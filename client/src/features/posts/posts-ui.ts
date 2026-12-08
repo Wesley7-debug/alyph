@@ -17,7 +17,7 @@ const POST_STATUS_LABELS: Record<PostStatus, string> = {
 
 const POST_STATUS_STYLES: Record<PostStatus, string> = {
   DRAFT: "border-cream-300 bg-cream-100 text-ink-950/65",
-  SCHEDULED: "border-sky-200 bg-sky-50 text-sky-700",
+  SCHEDULED: "border-brand-200 bg-brand-50 text-brand-700",
   PUBLISHING: "border-amber-200 bg-amber-50 text-amber-700",
   PUBLISHED: "border-emerald-200 bg-emerald-50 text-emerald-700",
   PARTIAL: "border-orange-200 bg-orange-50 text-orange-700",

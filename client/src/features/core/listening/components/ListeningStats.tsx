@@ -12,7 +12,7 @@ function statTone(
     case "negative":
       return "bg-red-50 text-red-700";
     case "action":
-      return "bg-sky-50 text-sky-700";
+      return "bg-brand-50 text-brand-700";
     case "human":
       return "bg-amber-50 text-amber-700";
     default:

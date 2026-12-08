@@ -43,13 +43,13 @@ export function DashboardShell({
       {sidebarOpen && (
         <button
           type="button"
-          className="fixed inset-0 z-40 bg-brand-950/25 lg:hidden"
+          className="fixed inset-0 z-40 bg-brand-950/25 backdrop-blur-sm lg:hidden"
           onClick={() => setSidebarOpen(false)}
           aria-label="Close sidebar overlay"
         />
       )}
 
-      <div className="lg:pl-[280px]">
+      <div className="lg:pl-[272px]">
         <DashboardNavbar
           pageTitle={pageTitle}
           userName={userName}
@@ -57,7 +57,7 @@ export function DashboardShell({
           isAdmin={isAdmin}
           onMenuOpen={() => setSidebarOpen(true)}
         />
-        <main className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+        <main className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
           {children}
         </main>
       </div>

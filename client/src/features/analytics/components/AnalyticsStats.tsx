@@ -48,7 +48,7 @@ export function AnalyticsStats({
           ? "Sync an account to load audience data"
           : `Across ${connectedAccounts} connected account${connectedAccounts === 1 ? "" : "s"}`,
       icon: Users,
-      tone: "bg-sky-50 text-sky-700",
+      tone: "bg-brand-50 text-brand-700",
     },
     {
       label: "Posts published",

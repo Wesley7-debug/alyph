@@ -31,7 +31,7 @@ export const mentionStatusLabels: Record<ListeningMentionStatus, string> = {
 };
 
 export const mentionStatusStyles: Record<ListeningMentionStatus, string> = {
-  NEW: "border-sky-200 bg-sky-50 text-sky-700",
+  NEW: "border-brand-200 bg-brand-50 text-brand-700",
   REVIEWED: "border-emerald-200 bg-emerald-50 text-emerald-700",
   ARCHIVED: "border-slate-200 bg-slate-50 text-slate-500",
   IGNORED: "border-slate-200 bg-slate-50 text-slate-400",
@@ -69,7 +69,7 @@ export const priorityLabels: Record<ListeningPriority, string> = {
 
 export const priorityStyles: Record<ListeningPriority, string> = {
   low: "border-slate-200 bg-slate-50 text-slate-500",
-  medium: "border-sky-200 bg-sky-50 text-sky-700",
+  medium: "border-brand-200 bg-brand-50 text-brand-700",
   high: "border-amber-200 bg-amber-50 text-amber-700",
   urgent: "border-red-200 bg-red-50 text-red-700",
 };

@@ -3,23 +3,36 @@ import { Link } from "react-router-dom";
 import { Logo } from "../../components/Logo";
 import { useAuthStore } from "../../store/authStore";
 
+const links = [
+  { label: "Product", href: "#features" },
+  { label: "Autonomy", href: "#autonomy" },
+  { label: "Capabilities", href: "#capabilities" },
+];
+
 export function LandingHeader({ signedIn }: { signedIn: boolean }) {
   const logout = useAuthStore((state) => state.logout);
 
   return (
-    <header className="sticky top-0 z-50 border-b border-cream-300 bg-cream-100">
-      <div className="mx-auto flex h-[76px] max-w-7xl items-center justify-between gap-4 px-5 sm:px-8">
-        <Link to="/" aria-label="Alyph home" className="shrink-0">
+    <header className="fixed inset-x-0 top-3 z-50 px-3 sm:top-4 sm:px-6">
+      <div className="mx-auto flex h-[62px] max-w-7xl items-center justify-between gap-3 rounded-full border border-ink-950/10 bg-cream-50/85 px-3 shadow-[0_18px_50px_-30px_rgba(18,16,24,0.6)] backdrop-blur-xl sm:h-[68px] sm:px-5">
+        <Link
+          to="/"
+          aria-label="Alyph home"
+          className="shrink-0 rounded-full px-1 py-1 transition hover:opacity-80"
+        >
           <Logo />
         </Link>
 
-        <nav className="hidden items-center gap-8 text-sm font-medium text-ink-950/55 md:flex">
-          <a href="#features" className="transition hover:text-ink-950">
-            Features
-          </a>
-          <a href="#autonomy" className="transition hover:text-ink-950">
-            Autonomy
-          </a>
+        <nav className="hidden items-center gap-1 rounded-full border border-ink-950/5 bg-white/60 p-1 md:flex">
+          {links.map((link) => (
+            <a
+              key={link.href}
+              href={link.href}
+              className="rounded-full px-4 py-2 text-[13px] font-medium text-ink-950/55 transition hover:bg-brand-600 hover:text-white"
+            >
+              {link.label}
+            </a>
+          ))}
         </nav>
 
         <div className="flex items-center gap-2">
@@ -27,29 +40,39 @@ export function LandingHeader({ signedIn }: { signedIn: boolean }) {
             <>
               <Link
                 to="/dashboard"
-                className="inline-flex h-11 items-center gap-2 rounded-xl border border-cream-300 bg-white px-5 text-sm font-semibold text-ink-950/70 transition hover:border-cream-400 hover:text-ink-950"
+                className="inline-flex h-10 items-center gap-2 rounded-full bg-brand-600 px-4 text-[13px] font-semibold text-white transition hover:bg-brand-700"
               >
                 Open dashboard
-                <ArrowUpRight className="h-4 w-4" />
+                <ArrowUpRight className="h-3.5 w-3.5" />
               </Link>
               <button
                 type="button"
                 onClick={() => {
                   void logout();
                 }}
-                className="hidden h-11 items-center rounded-xl bg-brand-600 px-5 text-sm font-semibold text-white transition hover:bg-brand-700 sm:inline-flex"
+                className="hidden h-10 items-center rounded-full border border-ink-950/10 bg-white/60 px-4 text-[13px] font-semibold text-ink-950/55 transition hover:border-ink-950/20 hover:text-ink-950 sm:inline-flex"
               >
                 Sign out
               </button>
             </>
           ) : (
-            <Link
-              to="/login"
-              className="inline-flex h-11 items-center gap-2 rounded-xl bg-brand-600 px-5 text-sm font-semibold text-white shadow-[0_3px_0_#992f1a] transition hover:-translate-y-0.5 hover:bg-brand-700"
-            >
-              Get started
-              <ArrowUpRight className="h-4 w-4" />
-            </Link>
+            <>
+              <Link
+                to="/login"
+                className="hidden h-10 items-center rounded-full px-4 text-[13px] font-semibold text-ink-950/55 transition hover:text-ink-950 sm:inline-flex"
+              >
+                Sign in
+              </Link>
+              <Link
+                to="/login"
+                className="group inline-flex h-10 items-center gap-2 rounded-full bg-brand-600 pl-4 pr-1.5 text-[13px] font-semibold text-white transition hover:bg-brand-700"
+              >
+                Get started
+                <span className="grid h-7 w-7 place-items-center rounded-full bg-white text-brand-700 transition group-hover:rotate-45">
+                  <ArrowUpRight className="h-3.5 w-3.5" />
+                </span>
+              </Link>
+            </>
           )}
         </div>
       </div>

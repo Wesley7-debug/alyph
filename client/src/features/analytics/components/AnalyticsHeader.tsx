@@ -49,7 +49,7 @@ export function AnalyticsHeader({
               className={cn(
                 "rounded-lg px-3 py-1.5 text-xs font-semibold transition",
                 period === value
-                  ? "bg-ink-950 text-white"
+                  ? "bg-brand-600 text-white"
                   : "text-ink-950/55 hover:bg-cream-100 hover:text-ink-950",
               )}
             >
