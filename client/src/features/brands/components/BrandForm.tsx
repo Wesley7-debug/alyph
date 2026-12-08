@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 import type { AutonomyMode, Brand, BrandInput } from "@alyph/shared";
-import { Save, Sparkles, X } from "lucide-react";
+import { Check, Save, Sparkles, X } from "lucide-react";
 import { Button } from "../../../components/ui/Button";
 import { cn } from "../../../lib/utils";
 import {
@@ -25,6 +25,7 @@ interface BrandFormValues {
   summary: string;
   pillarsText: string;
   valuesText: string;
+  listeningKeywordsText: string;
   autonomyMode: AutonomyMode;
 }
 
@@ -41,6 +42,7 @@ function initialValues(brand?: Brand): BrandFormValues {
     summary: brand?.summary ?? "",
     pillarsText: (brand?.pillars ?? []).join("\n"),
     valuesText: (brand?.values ?? []).join("\n"),
+    listeningKeywordsText: (brand?.listeningKeywords ?? []).join("\n"),
     autonomyMode: brand?.autonomyMode ?? "approve",
   };
 }
@@ -75,6 +77,8 @@ export function BrandForm({
   const [localError, setLocalError] = useState<string | null>(null);
   const [brief, setBrief] = useState("");
   const [generating, setGenerating] = useState(false);
+  const [generated, setGenerated] = useState(false);
+  const canGenerate = !brand;
 
   function update<K extends keyof BrandFormValues>(
     key: K,
@@ -112,6 +116,7 @@ export function BrandForm({
       summary: values.summary.trim(),
       pillars: linesToList(values.pillarsText),
       values: linesToList(values.valuesText),
+      listeningKeywords: linesToList(values.listeningKeywordsText),
       autonomyMode: values.autonomyMode,
     });
   }
@@ -135,7 +140,9 @@ export function BrandForm({
         summary: profile.summary ?? "",
         pillarsText: (profile.pillars ?? []).join("\n"),
         valuesText: (profile.values ?? []).join("\n"),
+        listeningKeywordsText: (profile.listeningKeywords ?? []).join("\n"),
       }));
+      setGenerated(true);
     } catch (error) {
       setLocalError(
         error instanceof Error ? error.message : "Alyph couldn't generate a brand profile.",
@@ -149,35 +156,52 @@ export function BrandForm({
 
   return (
     <form className="space-y-5" onSubmit={handleSubmit}>
-      <section className="rounded-xl border border-brand-200 bg-brand-50/50 p-3.5">
-        <label htmlFor="brand-ai-brief" className={brandsLabelClass}>
-          Describe the business in your own words
-        </label>
-        <textarea
-          id="brand-ai-brief"
-          value={brief}
-          onChange={(event) => setBrief(event.target.value)}
-          placeholder="A small Lagos bakery making celebration cakes and pastries for busy families..."
-          rows={3}
-          maxLength={2000}
-          className={brandsTextareaClass}
-          disabled={submitting || generating}
-        />
-        <p className={brandsHelperClass}>
-          Alyph will draft the profile fields below. Review and edit them before saving.
-        </p>
-        <Button
-          type="button"
-          size="sm"
-          onClick={() => void generateProfile()}
-          loading={generating}
-          disabled={submitting || generating || brief.trim().length < 10}
-          className="mt-3 bg-brand-600 text-white hover:bg-brand-700"
-        >
-          {!generating ? <Sparkles className="h-4 w-4" /> : null}
-          Generate profile
-        </Button>
-      </section>
+      {canGenerate ? (
+        generated ? (
+          <section className="rounded-xl border border-sage-200 bg-sage-50/70 p-3.5">
+            <p className="flex items-center gap-1.5 text-xs font-semibold text-sage-700">
+              <Check className="h-3.5 w-3.5" />
+              Full profile generated
+            </p>
+            <p className="mt-1 text-[11px] leading-relaxed text-sage-700/75">
+              Every field below has been filled from your brief. Review and
+              edit anything before creating your brand. AI generation only runs
+              once per account.
+            </p>
+          </section>
+        ) : (
+          <section className="rounded-xl border border-brand-200 bg-brand-50/50 p-3.5">
+            <label htmlFor="brand-ai-brief" className={brandsLabelClass}>
+              Describe the business in your own words
+            </label>
+            <textarea
+              id="brand-ai-brief"
+              value={brief}
+              onChange={(event) => setBrief(event.target.value)}
+              placeholder="A small Lagos bakery making celebration cakes and pastries for busy families..."
+              rows={3}
+              maxLength={2000}
+              className={brandsTextareaClass}
+              disabled={submitting || generating}
+            />
+            <p className={brandsHelperClass}>
+              Alyph will fill every field below from this brief. It runs once per
+              account; review and edit the result before saving.
+            </p>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => void generateProfile()}
+              loading={generating}
+              disabled={submitting || generating || brief.trim().length < 10}
+              className="mt-3 bg-brand-600 text-white hover:bg-brand-700"
+            >
+              {!generating ? <Sparkles className="h-4 w-4" /> : null}
+              Generate full profile
+            </Button>
+          </section>
+        )
+      ) : null}
 
       <div>
         <label htmlFor="brand-name" className={brandsLabelClass}>
@@ -410,6 +434,26 @@ export function BrandForm({
         />
         <p className={brandsHelperClass}>
           Give Alyph a human character and the interests it can talk about beyond products. Do not add private personal details.
+        </p>
+      </div>
+
+      <div>
+        <label htmlFor="brand-listening-keywords" className={brandsLabelClass}>
+          Listening keywords
+        </label>
+        <textarea
+          id="brand-listening-keywords"
+          value={values.listeningKeywordsText}
+          onChange={(event) =>
+            update("listeningKeywordsText", event.target.value)
+          }
+          placeholder={"One per line, e.g.\nNorthwind Studio\nbrand photography\ncreative services"}
+          rows={3}
+          className={brandsTextareaClass}
+          disabled={submitting}
+        />
+        <p className={brandsHelperClass}>
+          Terms Alyph monitors in social listening. One per line. Up to 12.
         </p>
       </div>
 

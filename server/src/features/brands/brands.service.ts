@@ -8,7 +8,6 @@ import { aiService } from "../../integrations/ai/ai.service";
 import { isUniqueConstraintError } from "../../infrastructure/database/prisma-errors";
 import { prisma } from "../../infrastructure/database/prisma";
 import { toBrand } from "./brands.serializer";
-import { parseBrandInput } from "./brands.validators";
 import { logger } from "../../infrastructure/logging/logger";
 
 const log = logger.child({ module: "brands.service" });
@@ -19,51 +18,441 @@ const AUTOPILOT_SAFE_INTENTS = [
   "general_discussion",
 ];
 
-function extractObject(text: string): Record<string, unknown> {
-  const cleaned = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "");
+type JsonRecord = Record<string, unknown>;
+type BrandDraftField =
+  | "name"
+  | "description"
+  | "industry"
+  | "audience"
+  | "voice"
+  | "personality"
+  | "offerings"
+  | "objectives"
+  | "summary"
+  | "pillars"
+  | "values"
+  | "listeningKeywords";
+
+const BRAND_FIELD_ALIASES: Record<BrandDraftField, string[]> = {
+  name: ["name", "brandname", "businessname", "companyname", "brand", "business"],
+  description: [
+    "description",
+    "branddescription",
+    "businessdescription",
+    "companydescription",
+    "about",
+    "overview",
+    "whatwedo",
+  ],
+  industry: ["industry", "industrysector", "sector", "category", "niche"],
+  audience: [
+    "audience",
+    "targetaudience",
+    "targetmarket",
+    "idealcustomer",
+    "customerpersona",
+    "customers",
+  ],
+  voice: [
+    "voice",
+    "brandvoice",
+    "voiceandtone",
+    "brandvoiceandtone",
+    "brandvoicetone",
+    "toneofvoice",
+    "tone",
+    "communicationstyle",
+  ],
+  personality: [
+    "personality",
+    "brandpersonality",
+    "brandpersonalityandinterests",
+    "brandpersonalityinterests",
+    "character",
+    "humancharacter",
+    "interests",
+    "personalityandinterests",
+  ],
+  offerings: [
+    "offerings",
+    "productsandservices",
+    "productsservices",
+    "productservice",
+    "products",
+    "services",
+    "offers",
+  ],
+  objectives: [
+    "objectives",
+    "goals",
+    "businessgoals",
+    "businessobjectives",
+    "marketinggoals",
+    "marketingobjectives",
+    "currentobjectives",
+  ],
+  summary: [
+    "summary",
+    "brandsummary",
+    "distilledsummary",
+    "positioning",
+    "memory",
+    "brandmemory",
+    "aimemory",
+    "ainemory",
+  ],
+  pillars: ["pillars", "contentpillars", "contentthemes", "themes"],
+  values: ["values", "brandvalues", "corevalues", "nonnegotiables"],
+  listeningKeywords: [
+    "listeningkeywords",
+    "keywords",
+    "monitoringkeywords",
+    "monitoringterms",
+    "searchterms",
+  ],
+};
+
+const BRAND_WRAPPER_KEYS = new Set([
+  "brand",
+  "brandprofile",
+  "profile",
+  "business",
+  "businessprofile",
+  "data",
+  "result",
+  "output",
+  "response",
+]);
+
+function isRecord(value: unknown): value is JsonRecord {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function normalizedKey(key: string): string {
+  return key.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function pickField(record: JsonRecord, field: BrandDraftField): unknown {
+  const aliases = BRAND_FIELD_ALIASES[field];
+
+  for (const [key, value] of Object.entries(record)) {
+    if (aliases.includes(normalizedKey(key))) return value;
+  }
+
+  return undefined;
+}
+
+function unwrapBrandRecord(record: JsonRecord): JsonRecord {
+  for (const [key, value] of Object.entries(record)) {
+    if (BRAND_WRAPPER_KEYS.has(normalizedKey(key)) && isRecord(value)) {
+      return value;
+    }
+  }
+
+  const entries = Object.entries(record);
+
+  if (entries.length === 1 && isRecord(entries[0][1])) {
+    return entries[0][1];
+  }
+
+  return record;
+}
+
+function textValue(value: unknown, maxLength: number): string {
+  let text = "";
+
+  if (typeof value === "string") {
+    text = value;
+  } else if (typeof value === "number" || typeof value === "boolean") {
+    text = String(value);
+  } else if (Array.isArray(value)) {
+    text = value
+      .map((item) => textValue(item, maxLength))
+      .filter(Boolean)
+      .join(", ");
+  } else if (isRecord(value)) {
+    for (const key of [
+      "text",
+      "value",
+      "name",
+      "title",
+      "description",
+      "summary",
+      "content",
+    ]) {
+      const candidate = value[key];
+
+      if (typeof candidate === "string" && candidate.trim()) {
+        text = candidate;
+        break;
+      }
+    }
+  }
+
+  return text
+    .trim()
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .slice(0, maxLength)
+    .trim();
+}
+
+function listValue(
+  value: unknown,
+  maxItems: number,
+  maxLength: number,
+): string[] {
+  const candidates: string[] = [];
+
+  function add(item: unknown) {
+    if (typeof item === "string") {
+      candidates.push(item);
+    } else if (typeof item === "number") {
+      candidates.push(String(item));
+    } else if (isRecord(item)) {
+      const text = textValue(item, maxLength);
+      if (text) candidates.push(text);
+    }
+  }
+
+  if (Array.isArray(value)) {
+    value.forEach(add);
+  } else if (typeof value === "string") {
+    const lines = value
+      .split(/\r?\n|;/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const parts =
+      lines.length > 1
+        ? lines
+        : value
+            .split(",")
+            .map((line) => line.trim())
+            .filter(Boolean);
+
+    parts.forEach((line) => {
+      line
+        .split(/\s*[•·]\s*/)
+        .map((item) => item.trim())
+        .filter(Boolean)
+        .forEach((item) => candidates.push(item));
+    });
+  } else if (isRecord(value)) {
+    const nested = value.items ?? value.list ?? value.values;
+
+    if (Array.isArray(nested)) {
+      nested.forEach(add);
+    } else {
+      for (const [key, item] of Object.entries(value)) {
+        if (typeof item === "string") {
+          candidates.push(item);
+        } else if (item === true) {
+          candidates.push(key);
+        } else if (isRecord(item)) {
+          add(item);
+        }
+      }
+    }
+  } else if (value !== undefined && value !== null) {
+    add(value);
+  }
+
+  const seen = new Set<string>();
+  const items: string[] = [];
+
+  for (const candidate of candidates) {
+    const text = candidate
+      .replace(/^\s*(?:[-*•·]|\d+[.)])\s*/, "")
+      .replace(/\s+/g, " ")
+      .slice(0, maxLength)
+      .trim();
+
+    if (!text) continue;
+
+    const key = text.toLowerCase();
+
+    if (seen.has(key)) continue;
+
+    seen.add(key);
+    items.push(text);
+
+    if (items.length >= maxItems) break;
+  }
+
+  return items;
+}
+
+function fallbackBrandName(brief: string): string {
+  const firstSentence = brief.split(/[\n.!?]/)[0]?.trim() ?? "";
+  const words = firstSentence.split(/\s+/).filter(Boolean).slice(0, 6).join(" ");
+  const name = words.replace(/[,;:]+$/, "").trim() || "My brand";
+
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+function normalizeBrandDraft(record: JsonRecord, brief: string): BrandInput {
+  const data = unwrapBrandRecord(record);
+  const name = textValue(pickField(data, "name"), 80) || fallbackBrandName(brief);
+  const description =
+    textValue(pickField(data, "description"), 2000) ||
+    textValue(pickField(data, "summary"), 2000) ||
+    brief.slice(0, 2000);
+  const summary = textValue(pickField(data, "summary"), 2000) || description;
+  const industry =
+    textValue(pickField(data, "industry"), 80) || "General business";
+  const audience =
+    textValue(pickField(data, "audience"), 500) ||
+    "People who need what this business offers.";
+  const voice =
+    textValue(pickField(data, "voice"), 500) || "Clear, warm and direct.";
+  const personality =
+    textValue(pickField(data, "personality"), 1000) ||
+    "Curious, helpful and grounded. Interested in the everyday details behind the business.";
+  const offerings = listValue(pickField(data, "offerings"), 12, 80);
+  const objectives = listValue(pickField(data, "objectives"), 12, 80);
+  const pillars = listValue(pickField(data, "pillars"), 12, 80);
+  const values = listValue(pickField(data, "values"), 12, 80);
+  const listeningKeywords = listValue(
+    pickField(data, "listeningKeywords"),
+    12,
+    80,
+  );
+
+  return {
+    name,
+    description,
+    industry,
+    audience,
+    voice,
+    personality,
+    autonomyMode: "approve",
+    offerings:
+      offerings.length > 0 ? offerings : ["Core product or service"],
+    objectives:
+      objectives.length > 0
+        ? objectives
+        : ["Build awareness", "Share useful expertise", "Grow the audience"],
+    summary,
+    pillars:
+      pillars.length > 0
+        ? pillars
+        : ["Behind the scenes", "Useful tips", "Customer stories"],
+    values: values.length > 0 ? values : ["Clarity", "Honesty", "Craft"],
+    listeningKeywords:
+      listeningKeywords.length > 0
+        ? listeningKeywords
+        : listValue([name, ...offerings], 12, 80),
+  };
+}
+
+function extractObject(text: string): JsonRecord {
+  const cleaned = text
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "");
   const start = cleaned.indexOf("{");
   const end = cleaned.lastIndexOf("}");
 
   if (start < 0 || end <= start) {
-    throw new HttpError(502, "The AI returned an incomplete brand profile. Please try again.", "BRAND_AI_INVALID_OUTPUT");
+    throw new HttpError(
+      502,
+      "The AI returned an incomplete brand profile. Please try again.",
+      "BRAND_AI_INVALID_OUTPUT",
+    );
   }
+
+  const json = cleaned.slice(start, end + 1);
+  let value: unknown;
 
   try {
-    const value: unknown = JSON.parse(cleaned.slice(start, end + 1));
-    if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error("Expected object");
-    return value as Record<string, unknown>;
+    value = JSON.parse(json);
   } catch {
-    throw new HttpError(502, "The AI returned an invalid brand profile. Please try again.", "BRAND_AI_INVALID_OUTPUT");
+    try {
+      // Models occasionally leave a trailing comma before a closing brace.
+      value = JSON.parse(json.replace(/,\s*([}\]])/g, "$1"));
+    } catch {
+      throw new HttpError(
+        502,
+        "The AI returned an invalid brand profile. Please try again.",
+        "BRAND_AI_INVALID_OUTPUT",
+      );
+    }
   }
+
+  if (typeof value === "string") {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      throw new HttpError(
+        502,
+        "The AI returned an invalid brand profile. Please try again.",
+        "BRAND_AI_INVALID_OUTPUT",
+      );
+    }
+  }
+
+  if (Array.isArray(value) && value.length === 1 && isRecord(value[0])) {
+    value = value[0];
+  }
+
+  if (!isRecord(value)) {
+    throw new HttpError(
+      502,
+      "The AI returned an invalid brand profile. Please try again.",
+      "BRAND_AI_INVALID_OUTPUT",
+    );
+  }
+
+  return value;
 }
 
-export async function generateBrandProfile(brief: string): Promise<BrandInput> {
+export async function generateBrandProfile(
+  userId: string,
+  brief: string,
+): Promise<BrandInput> {
+  // One AI-generated profile per account. Once the brand exists, the profile
+  // is edited directly instead of being regenerated.
+  const existingBrand = await prisma.brand.findUnique({
+    where: { userId },
+    select: { id: true },
+  });
+
+  if (existingBrand) {
+    throw new HttpError(
+      409,
+      "Your brand profile is already set. Edit your brand fields instead.",
+      "BRAND_PROFILE_ALREADY_GENERATED",
+    );
+  }
+
   const result = await aiService.generate({
     task: "brand-memory",
     system: [
       "You are Alyph's business onboarding strategist.",
-      "Turn the user's own description into a useful, editable brand profile.",
+      "Turn the user's own description into a complete, useful, editable brand profile.",
       "Do not invent addresses, awards, customer results, prices, product claims, or other facts.",
-      "If a detail is unknown, leave that field empty instead of guessing.",
-      "Return only one JSON object. Do not use markdown fences.",
+      "When the brief is silent, use a reasonable generic value so every field is useful, not a null.",
+      "Return only one JSON object. Do not use markdown fences or commentary.",
     ].join(" "),
     prompt: [
-      "Create a concise business profile from this brief.",
-      "Return fields: name, description, industry, audience, voice, personality, offerings, objectives, summary, pillars, values.",
-      "Constraints:",
-      "- name: required, max 80 characters",
-      "- description: optional, max 2000 characters",
-      "- industry: optional, max 80 characters or null",
-      "- audience: optional, max 500 characters or null",
-      "- voice: optional, max 500 characters or null",
-      "- personality: optional, max 1000 characters or null. Describe a natural human character, interests and non-sales topics that fit the business; do not invent the owner's personal biography.",
-      "- offerings: array of strings (use [] if unknown), each max 80 chars, max 12 items",
-      "- objectives: array of strings (use [] if unknown), each max 80 chars, max 12 items",
-      "- summary: optional, max 2000 characters",
-      "- pillars: array of strings (use [] if unknown), each max 80 chars, max 12 items",
-      "- values: array of strings (use [] if unknown), each max 80 chars, max 12 items",
-      "Do not include autonomyMode; the user chooses that setting separately.",
-      "Use null for unknown optional fields, not empty strings.",
+      "Create a complete business profile from this brief.",
+      "Return every field: name, description, industry, audience, voice, personality, offerings, objectives, summary, pillars, values, listeningKeywords.",
+      "Output rules:",
+      "- Return plain strings for name, description, industry, audience, voice, personality and summary. Never return null for these fields.",
+      "- Return arrays of strings for offerings, objectives, pillars, values and listeningKeywords.",
+      "- name: required, max 80 characters. If the business name is not stated, create a short, neutral working name from the brief.",
+      "- description: max 2000 characters. This is what the business does.",
+      "- industry: max 80 characters. Use a broad category if the exact industry is unclear.",
+      "- audience: max 500 characters. Who the brand speaks to and what they need.",
+      "- voice: max 500 characters. How the brand sounds, including things to avoid.",
+      "- personality: max 1000 characters. A natural human character, interests and non-sales topics that fit the business; do not invent the owner's personal biography.",
+      "- offerings: up to 12 items, each max 80 characters.",
+      "- objectives: up to 12 items, each max 80 characters.",
+      "- summary: max 2000 characters. A distilled positioning statement for Alyph's memory.",
+      "- pillars: up to 12 items, each max 80 characters. Recurring content themes.",
+      "- values: up to 12 items, each max 80 characters. Beliefs, boundaries and non-negotiables.",
+      "- listeningKeywords: up to 12 search terms, each max 80 characters, for social listening.",
+      "Fill all fields. Do not include autonomyMode; the user chooses that setting separately.",
       "BUSINESS BRIEF:",
       brief,
     ].join("\n\n"),
@@ -71,18 +460,15 @@ export async function generateBrandProfile(brief: string): Promise<BrandInput> {
   });
 
   try {
-    const extracted = extractObject(result.text);
-    return parseBrandInput({
-      ...extracted,
-      personality: extracted.personality ?? null,
-      autonomyMode: "approve",
-    });
+    return normalizeBrandDraft(extractObject(result.text), brief);
   } catch (error) {
-    if (error instanceof HttpError && error.code === "BRAND_AI_INVALID_OUTPUT") throw error;
-    log.warn("AI brand profile validation failed", {
+    if (error instanceof HttpError) throw error;
+
+    log.warn("AI brand profile normalization failed", {
       error: error instanceof Error ? error.message : error,
       // Avoid logging the user's business brief/profile content.
     });
+
     throw new HttpError(
       502,
       "The AI returned a brand profile that could not be validated. Please try again.",

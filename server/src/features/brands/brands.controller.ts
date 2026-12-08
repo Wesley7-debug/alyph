@@ -16,7 +16,7 @@ import { parseBrandGenerationBrief } from "./brands.validators";
 
 export const generateBrandProfile: RequestHandler = async (req, res) => {
   const brief = parseBrandGenerationBrief(req.body);
-  res.json(await generateBrandProfileService(brief));
+  res.json(await generateBrandProfileService(req.user!.id, brief));
 };
 
 export const listBrands: RequestHandler = async (req, res) => {
