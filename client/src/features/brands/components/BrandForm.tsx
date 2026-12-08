@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import type { AutonomyMode, Brand, BrandInput } from "@alyph/shared";
 import { Check, Save, Sparkles, X } from "lucide-react";
+import { useAuthStore } from "../../../store/authStore";
 import { Button } from "../../../components/ui/Button";
 import { cn } from "../../../lib/utils";
 import {
@@ -73,12 +74,59 @@ export function BrandForm({
   onSubmit: (input: BrandInput) => void;
   onCancel?: () => void;
 }) {
-  const [values, setValues] = useState(() => initialValues(brand));
+  const userId = useAuthStore((state) => state.user?.id ?? null);
+  const draftKey =
+    !brand && userId ? `alyph:brand-profile-draft:${userId}` : null;
+  const [values, setValues] = useState<BrandFormValues>(() => {
+    if (draftKey) {
+      try {
+        const stored = window.localStorage.getItem(draftKey);
+        if (stored) {
+          const parsed: unknown = JSON.parse(stored);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            return { ...initialValues(), ...(parsed as Partial<BrandFormValues>) };
+          }
+        }
+      } catch {
+        // A blocked or malformed local draft should not block the form.
+      }
+    }
+
+    return initialValues(brand);
+  });
   const [localError, setLocalError] = useState<string | null>(null);
   const [brief, setBrief] = useState("");
   const [generating, setGenerating] = useState(false);
-  const [generated, setGenerated] = useState(false);
+  const [generated, setGenerated] = useState(() => {
+    if (!draftKey) return false;
+
+    try {
+      return Boolean(window.localStorage.getItem(draftKey));
+    } catch {
+      return false;
+    }
+  });
   const canGenerate = !brand;
+
+  useEffect(() => {
+    if (!draftKey || !generated) return;
+
+    try {
+      window.localStorage.setItem(draftKey, JSON.stringify(values));
+    } catch {
+      // The form still works if storage is unavailable.
+    }
+  }, [draftKey, generated, values]);
+
+  useEffect(() => {
+    if (!brand || !userId) return;
+
+    try {
+      window.localStorage.removeItem(`alyph:brand-profile-draft:${userId}`);
+    } catch {
+      // Ignore storage failures when cleaning up after a saved brand.
+    }
+  }, [brand, userId]);
 
   function update<K extends keyof BrandFormValues>(
     key: K,
