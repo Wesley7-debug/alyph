@@ -6,6 +6,8 @@ export const AGENT_TASK_KINDS = {
   observe: "agent.observe",
   discover: "agent.discover",
   analyze: "agent.analyze",
+  research: "agent.research",
+  character: "agent.character",
 } as const;
 
 export type AgentTaskKind =

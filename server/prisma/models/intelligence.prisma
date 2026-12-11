@@ -36,11 +36,199 @@ model WeeklyStrategy {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  slots StrategySlot[]
+  slots              StrategySlot[]
+  intelligenceReport WeeklyIntelligenceReport?
 
   @@unique([brandId, weekOf])
   @@index([userId, weekOf])
   @@index([brandId, status])
+}
+
+/// The durable, structured understanding of how one brand thinks and speaks.
+/// It is derived from the brand profile, editorial feedback and measured post
+/// performance. `profile` is validated JSON so new voice dimensions can be added
+/// without a destructive migration.
+model BrandIntelligence {
+  id String @id @default(cuid())
+
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  brandId String @unique
+  brand   Brand  @relation(fields: [brandId], references: [id], onDelete: Cascade)
+
+  version Int    @default(1)
+  /// "derived" | "ai_enriched" | "manual"
+  source  String @default("derived")
+
+  /// Structured voice, beliefs, audience, differentiation and topic rules.
+  profile Json
+
+  /// Explicit things Alyph must never write for this brand.
+  antiPatterns String[] @default([])
+
+  /// Hash of the source brand fields used to build this profile.
+  fingerprint String
+
+  aiProvider String?
+  aiModel    String?
+
+  derivedAt DateTime  @default(now())
+  expiresAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([expiresAt])
+}
+
+/// One evidence-backed observation from research. Findings are deliberately
+/// durable and expire on a per-kind schedule so Alyph does not rediscover the
+/// same conversation on every weekly run, and does not treat stale news as
+/// current.
+model ResearchFinding {
+  id String @id @default(cuid())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  brandId String
+  brand   Brand  @relation(fields: [brandId], references: [id], onDelete: Cascade)
+
+  /// "industry_development" | "audience_conversation" | "audience_frustration"
+  /// | "competitor_observation" | "performance_pattern" | "content_gap"
+  /// | "recurring_discussion"
+  kind String
+
+  title   String
+  summary String
+  angle   String?
+  topics  String[] @default([])
+
+  /// Array of evidence records: source kind, platform, author, url, excerpt and
+  /// observedAt. Every claim in `summary` must be traceable to one of these.
+  evidence       Json
+  sourceKinds    String[] @default([])
+  confidence     Float    @default(0.5)
+  relevance      Float    @default(0.5)
+
+  /// Stable dedupe key derived from kind + source ids/topic, unique per brand.
+  fingerprint String
+
+  observedAt DateTime  @default(now())
+  expiresAt  DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([brandId, fingerprint])
+  @@index([brandId, kind, observedAt])
+  @@index([brandId, expiresAt])
+}
+
+/// A specific, evidence-linked content opening Alyph could pursue this week.
+/// Opportunities are the bridge between research and the content plan.
+model ContentOpportunity {
+  id String @id @default(cuid())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  brandId String
+  brand   Brand  @relation(fields: [brandId], references: [id], onDelete: Cascade)
+
+  title          String
+  thesis         String
+  whyNow         String
+  suggestedAngle String
+  objective      String
+
+  formatOptions String[] @default([])
+  platformFit   String[] @default([])
+
+  score      Float @default(0)
+  confidence Float @default(0.5)
+
+  /// ResearchFinding ids that support this opportunity.
+  evidenceFindingIds String[] @default([])
+
+  /// "OPEN" | "USED" | "DISMISSED" | "EXPIRED"
+  status String @default("OPEN")
+
+  fingerprint String
+  expiresAt   DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([brandId, fingerprint])
+  @@index([brandId, status, score])
+}
+
+/// The reasoning layer between research and the calendar. Every weekly plan now
+/// stores the intelligence report that produced it, so recommendations remain
+/// explainable after generation.
+model WeeklyIntelligenceReport {
+  id String @id @default(cuid())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  brandId String
+  brand   Brand  @relation(fields: [brandId], references: [id], onDelete: Cascade)
+
+  strategyId String @unique
+  strategy   WeeklyStrategy @relation(fields: [strategyId], references: [id], onDelete: Cascade)
+
+  weekOf DateTime
+
+  /// Structured sections: developments, audienceSignals, competitorObservations,
+  /// opportunities, performanceInsights, strategicDirection, experiments,
+  /// reasoning, operatorNotes and evidenceGaps.
+  sections Json
+
+  findingIds     String[] @default([])
+  opportunityIds String[] @default([])
+  evidenceCount  Int      @default(0)
+
+  aiProvider String?
+  aiModel    String?
+
+  generatedAt DateTime @default(now())
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([brandId, weekOf])
+}
+
+/// Append-only observability for every AI capability. It records the provider,
+/// model, attempt count and validation outcome without storing prompt or user
+/// content, so the intelligence pipeline can be monitored without leaking data.
+model AiGenerationRun {
+  id String @id @default(cuid())
+
+  task    String
+  userId  String?
+  brandId String?
+
+  provider String
+  model    String
+
+  /// "SUCCEEDED" | "FAILED" | "INVALID"
+  status   String @default("SUCCEEDED")
+  attempts Int    @default(1)
+
+  durationMs   Int
+  errorCode    String?
+  errorMessage String?
+  metadata     Json?
+
+  createdAt DateTime @default(now())
+
+  @@index([task, createdAt])
+  @@index([brandId, createdAt])
+  @@index([status, createdAt])
 }
 
 /// One platform-specific planned post inside a weekly strategy.
@@ -62,6 +250,19 @@ model StrategySlot {
   format    String   @default("text")
   caption   String   @default("")
   hashtags  String[] @default([])
+
+  /// Editorial classification used for diversity checks and performance
+  /// learning. "opinion", "observation", "educational", "story",
+  /// "product_insight", "behind_the_scenes", "industry_commentary",
+  /// "conversation_starter", "prediction" or "lesson".
+  formatType String @default("observation")
+  /// The job this post does: "awareness", "authority", "trust", "conversation",
+  /// "demand", "community" or "retention".
+  purpose    String @default("awareness")
+  /// Why this specific post deserves to exist this week.
+  rationale  String @default("")
+  /// ResearchFinding ids (and, when supplied, opportunity ids) this post uses.
+  evidenceRefs String[] @default([])
 
   /// "none" or "image". Actual asset ids live in MediaAttachment.
   mediaIntent String @default("none")

@@ -3,6 +3,12 @@ import { HttpError } from "../../../../infrastructure/errors/http-error";
 import { prisma } from "../../../../infrastructure/database/prisma";
 import { readMemoryState } from "../../../../agent/agent.state";
 import { listSocialAccounts } from "../../../social-accounts/social-accounts.service";
+import { ensureBrandIntelligence } from "../../../brands/intelligence/brand-intelligence.service";
+import {
+  loadFreshFindings,
+  loadOpenOpportunities,
+  loadPriorTopics,
+} from "./research-intelligence";
 import {
   loadMediaCandidates,
   summarizeContentIntelligence,
@@ -35,7 +41,7 @@ export async function loadBusinessContext(
   }
 
   const brand = user.brand;
-  const [accounts, candidates, performance, agentPolicy, researchRows] = await Promise.all([
+  const [accounts, candidates, performance, agentPolicy, researchRows, intelligence, findings, opportunities, recentTopics] = await Promise.all([
     listSocialAccounts(userId),
     loadMediaCandidates(userId),
     loadPerformanceContext(userId, brand.id),
@@ -72,6 +78,10 @@ export async function loadBusinessContext(
         },
       },
     }),
+    ensureBrandIntelligence(userId, brand.id).catch(() => null),
+    loadFreshFindings(brand.id),
+    loadOpenOpportunities(brand.id),
+    loadPriorTopics(brand.id),
   ]);
 
   const memories = Object.values(
@@ -112,6 +122,8 @@ export async function loadBusinessContext(
       offerings: brand.offerings,
       objectives: brand.objectives,
     },
+    brandIntelligence: intelligence?.profile ?? null,
+    antiPatterns: intelligence?.antiPatterns ?? [],
     accounts: accounts.map((account) => ({
       id: account.id,
       platform: account.platform,
@@ -147,5 +159,8 @@ export async function loadBusinessContext(
       opportunityScore: mention.analysis?.opportunityScore ?? null,
       topics: mention.analysis?.topics ?? [],
     })),
+    researchFindings: findings,
+    opportunities,
+    recentTopics,
   };
 }

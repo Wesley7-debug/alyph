@@ -3,10 +3,12 @@ import { requireAuth } from "../../middleware/auth.middleware";
 import { rateLimit } from "../../middleware/rate-limit";
 import {
   approveAgentActionHandler,
+  getAgentCharacterHandler,
   getAgentStatusHandler,
   listAgentActionsHandler,
   rejectAgentActionHandler,
   triggerAnalyzeHandler,
+  triggerCharacterHandler,
   triggerDiscoverHandler,
   triggerObserveHandler,
   updateAgentPolicyHandler,
@@ -25,6 +27,7 @@ const manualAgentRunLimit = rateLimit({
 });
 
 router.get("/", getAgentStatusHandler);
+router.get("/character", getAgentCharacterHandler);
 router.patch("/policy", updateAgentPolicyHandler);
 router.get("/actions", listAgentActionsHandler);
 router.post("/actions/:actionId/approve", approveAgentActionHandler);
@@ -32,5 +35,6 @@ router.post("/actions/:actionId/reject", rejectAgentActionHandler);
 router.post("/observe", manualAgentRunLimit, triggerObserveHandler);
 router.post("/analyze", manualAgentRunLimit, triggerAnalyzeHandler);
 router.post("/discover", manualAgentRunLimit, triggerDiscoverHandler);
+router.post("/character", manualAgentRunLimit, triggerCharacterHandler);
 
 export { router as agentRouter };

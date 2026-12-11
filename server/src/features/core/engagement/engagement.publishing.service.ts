@@ -7,6 +7,7 @@ import { getSocialProvider } from "../../../integrations/social-platforms/platfo
 import { PublishError } from "../../../integrations/social-platforms/platform.errors";
 import { getOrCreatePolicy } from "./engagement.policy.service";
 import { recordAudit } from "./engagement.audit.service";
+import { rememberConversation } from "../../../agent/character/character-memory.service";
 
 const log = logger.child({ module: "engagement.publishing" });
 
@@ -293,6 +294,19 @@ export async function publishReply(
         await prisma.engagementRecommendation.updateMany({
           where: { id: item.recommendationId },
           data: { status: "ACTIONED" },
+        });
+      }
+
+      if (item.mention) {
+        await rememberConversation({
+          userId,
+          brandId: item.brandId,
+          platform: item.platform,
+          author: item.author,
+          authorHandle: item.authorHandle,
+          mentionText: item.mention.text,
+          replyText: reply.text,
+          topics: item.mention.analysis?.topics ?? [],
         });
       }
 

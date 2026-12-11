@@ -16,6 +16,7 @@
     "test:providers": "tsx scripts/test-providers.ts",
     "test:ai": "tsx scripts/test-ai.ts",
     "test:intelligence": "tsx scripts/test-intelligence.ts",
+    "test:character": "tsx scripts/test-character.ts",
     "test:agent-autonomy": "tsx scripts/test-agent-autonomy.ts",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",

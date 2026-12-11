@@ -1,5 +1,11 @@
 import type { ContentAsset } from "./content";
 import type { Platform } from "./platforms";
+import type {
+  ContentFormatType,
+  PostPurpose,
+  StrategyQualityReport,
+  WeeklyIntelligenceReport,
+} from "./intelligence";
 
 /* ------------------------------------------------------------------ */
 /* Weekly strategies                                                   */
@@ -44,6 +50,14 @@ export interface StrategySlot {
   topic: string;
   angle: string;
   format: StrategyFormat;
+  /** Editorial approach, independent of media format. */
+  formatType: ContentFormatType;
+  /** The job this post does for the business. */
+  purpose: PostPurpose;
+  /** Why this post deserves to exist this week. */
+  rationale: string;
+  /** Research findings or opportunities this post is grounded in. */
+  evidenceRefs: string[];
   caption: string;
   hashtags: string[];
   mediaIntent: "none" | "image";
@@ -71,6 +85,10 @@ export interface WeeklyStrategy {
   approvedAt: string | null;
   plannedAt: string | null;
   slots: StrategySlot[];
+  /** The reasoning report that produced this plan, when available. */
+  intelligence?: WeeklyIntelligenceReport | null;
+  /** Quality gate results from the generation pass. */
+  quality?: StrategyQualityReport | null;
   createdAt: string;
   updatedAt: string;
 }

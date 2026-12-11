@@ -7,6 +7,8 @@ import { brandsRouter } from "./brands.routes";
  * Surface:
  * - GET/POST  /api/brands
  * - GET/PATCH/DELETE /api/brands/:brandId
+ * - GET  /api/brands/:brandId/intelligence
+ * - POST /api/brands/:brandId/intelligence/refresh
  */
 export const brandsModule: AlyphModule = {
   key: "brands",

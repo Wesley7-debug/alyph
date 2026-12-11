@@ -11,6 +11,7 @@ import { env } from "../../config/env";
 import { prisma } from "../../infrastructure/database/prisma";
 import { HttpError } from "../../infrastructure/errors/http-error";
 import { getOrCreateAgentPolicy, toAgentPolicy } from "../../agent/agent.policy";
+import { getCharacterStatus } from "../../agent/character/character.service";
 import { enqueueAgentTask } from "../../agent/agent.tasks";
 import {
   claimAction,
@@ -257,8 +258,16 @@ export async function rejectAgentAction(userId: string, actionId: string) {
     );
   }
 
-  const updated = await prisma.agentAction.update({
-    where: { id: action.id },
+  // Rejection and approval can arrive at the same time. Claim the rejection
+  // only while the action is still proposed so it cannot overwrite an
+  // operator's approval after the execution worker has already claimed it.
+  const rejected = await prisma.agentAction.updateMany({
+    where: {
+      id: action.id,
+      userId,
+      brandId: action.brandId,
+      status: "PROPOSED",
+    },
     data: {
       status: "REJECTED",
       result: {
@@ -266,7 +275,18 @@ export async function rejectAgentAction(userId: string, actionId: string) {
         note: "Rejected by a human. No reply was sent.",
       } as Prisma.InputJsonValue,
     },
+  });
 
+  if (rejected.count !== 1) {
+    throw new HttpError(
+      409,
+      "That proposal has already been decided.",
+      "AGENT_ACTION_NOT_PENDING",
+    );
+  }
+
+  const updated = await prisma.agentAction.findFirstOrThrow({
+    where: { id: action.id, userId, brandId: action.brandId },
   });
 
   return toAgentAction(updated);
@@ -274,7 +294,7 @@ export async function rejectAgentAction(userId: string, actionId: string) {
 
 export async function triggerAgentTask(
   userId: string,
-  kind: "observe" | "analyze" | "discover",
+  kind: "observe" | "analyze" | "discover" | "character",
   reason?: string,
 ) {
   if (!env.AGENT_RUNTIME_ENABLED) {
@@ -316,6 +336,7 @@ export async function triggerAgentTask(
     observe: AGENT_TASK_KINDS.observe,
     analyze: AGENT_TASK_KINDS.analyze,
     discover: AGENT_TASK_KINDS.discover,
+    character: AGENT_TASK_KINDS.character,
   }[kind];
   const bucket = Math.floor(Date.now() / 60_000);
 
@@ -336,4 +357,8 @@ export async function triggerAgentTask(
     kind: task.kind,
     status: task.status as AgentTaskStatus,
   };
+}
+
+export async function getAgentCharacter(userId: string) {
+  return getCharacterStatus(userId);
 }

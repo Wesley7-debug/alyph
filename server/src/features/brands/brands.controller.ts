@@ -13,10 +13,27 @@ import {
 } from "./brands.service";
 import { generateBrandProfile as generateBrandProfileService } from "./brands.service";
 import { parseBrandGenerationBrief } from "./brands.validators";
+import {
+  getBrandIntelligenceForUser,
+  refreshBrandIntelligence,
+} from "./intelligence/brand-intelligence.service";
 
 export const generateBrandProfile: RequestHandler = async (req, res) => {
   const brief = parseBrandGenerationBrief(req.body);
   res.json(await generateBrandProfileService(req.user!.id, brief));
+};
+
+export const getBrandIntelligence: RequestHandler = async (req, res) => {
+  const brandId = parseBrandId(req.params.brandId);
+  res.json(await getBrandIntelligenceForUser(req.user!.id, brandId));
+};
+
+export const refreshBrandIntelligenceHandler: RequestHandler = async (
+  req,
+  res,
+) => {
+  const brandId = parseBrandId(req.params.brandId);
+  res.json(await refreshBrandIntelligence(req.user!.id, brandId));
 };
 
 export const listBrands: RequestHandler = async (req, res) => {

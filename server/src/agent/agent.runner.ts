@@ -22,7 +22,9 @@ import {
 } from "./agent.types";
 import { observeBrand } from "./agent.observation.service";
 import { analyzeBrand } from "./agent.analysis.service";
+import { runCharacterCycle } from "./character/character.service";
 import { runListeningForBrand } from "../features/core/listening/listening.service";
+import { refreshBrandResearch } from "../features/core/strategies/intelligence/research-intelligence";
 
 const log = logger.child({ module: "agent-runner" });
 
@@ -30,6 +32,8 @@ function monitorKeyForTaskKind(kind: string): string {
   if (kind === AGENT_TASK_KINDS.observe) return "agent.observe";
   if (kind === AGENT_TASK_KINDS.discover) return "agent.discover";
   if (kind === AGENT_TASK_KINDS.analyze) return "agent.analyze";
+  if (kind === AGENT_TASK_KINDS.research) return "agent.research";
+  if (kind === AGENT_TASK_KINDS.character) return "agent.character";
   return "agent.runtime";
 }
 
@@ -80,6 +84,42 @@ async function dispatch(
         analysisFailed: result.analysisFailed,
         platformResults: result.platformResults,
       },
+    };
+  }
+
+  if (task.kind === AGENT_TASK_KINDS.research) {
+    const result = await refreshBrandResearch(task.userId, task.brandId);
+
+    if (!result) {
+      return {
+        summary: "Research was skipped because the brand no longer exists.",
+        stats: { skipped: true, findings: 0, opportunities: 0 },
+        skipped: true,
+      };
+    }
+
+    return {
+      summary: `Synthesized ${result.findings.length} finding(s) and ${result.opportunities.length} opportunity(ies) from ${result.evidenceCount} evidence item(s).`,
+      stats: {
+        findings: result.findings.length,
+        opportunities: result.opportunities.length,
+        evidenceCount: result.evidenceCount,
+        provider: result.provider,
+        model: result.model,
+      },
+    };
+  }
+
+  if (task.kind === AGENT_TASK_KINDS.character) {
+    const result = await runCharacterCycle(task.userId, task.brandId);
+
+    return {
+      summary:
+        result.decision === "WAIT"
+          ? `Character cycle considered ${result.considered} signal(s) and chose to stay quiet. ${result.rationale}`
+          : `Character cycle chose ${result.decision} (${result.behaviorType}, score ${result.score.toFixed(2)})${result.postId ? ` and prepared post ${result.postId}` : ""}${result.scheduled ? " for publishing" : ""}.`,
+      stats: { ...result },
+      skipped: result.skipped,
     };
   }
 

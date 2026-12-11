@@ -1,6 +1,7 @@
 import type { RequestHandler } from "express";
 import {
   approveAgentAction,
+  getAgentCharacter,
   getAgentStatus,
   listAgentActions,
   rejectAgentAction,
@@ -16,6 +17,10 @@ import {
 
 export const getAgentStatusHandler: RequestHandler = async (req, res) => {
   res.json(await getAgentStatus(req.user!.id));
+};
+
+export const getAgentCharacterHandler: RequestHandler = async (req, res) => {
+  res.json(await getAgentCharacter(req.user!.id));
 };
 
 export const updateAgentPolicyHandler: RequestHandler = async (req, res) => {
@@ -58,5 +63,12 @@ export const triggerDiscoverHandler: RequestHandler = async (req, res) => {
   const input = parseAgentTriggerInput(req.body);
   res.status(202).json(
     await triggerAgentTask(req.user!.id, "discover", input.reason),
+  );
+};
+
+export const triggerCharacterHandler: RequestHandler = async (req, res) => {
+  const input = parseAgentTriggerInput(req.body);
+  res.status(202).json(
+    await triggerAgentTask(req.user!.id, "character", input.reason),
   );
 };

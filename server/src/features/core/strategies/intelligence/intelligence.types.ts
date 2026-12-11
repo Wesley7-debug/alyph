@@ -1,3 +1,11 @@
+import type {
+  BrandIntelligenceProfile,
+  ContentFormatType,
+  ContentOpportunity,
+  IntelligenceReportSections,
+  PostPurpose,
+  ResearchFinding,
+} from "@alyph/shared";
 import type { Platform } from "@alyph/shared";
 
 export interface BusinessContext {
@@ -23,6 +31,9 @@ export interface BusinessContext {
     offerings: string[];
     objectives: string[];
   };
+  /** Structured, durable understanding of how this brand thinks and speaks. */
+  brandIntelligence: BrandIntelligenceProfile | null;
+  antiPatterns: string[];
   accounts: Array<{
     id: string;
     platform: Platform;
@@ -51,6 +62,19 @@ export interface BusinessContext {
     relevance: number | null;
     opportunityScore: number | null;
     topics: string[];
+  }>;
+  /** Durable, fresh findings with evidence and expiry. */
+  researchFindings: ResearchFinding[];
+  /** Evidence-linked openings selected for this planning run. */
+  opportunities: ContentOpportunity[];
+  /** Prior planned topics, used to avoid recycling the same idea. */
+  recentTopics: Array<{
+    topic: string;
+    angle: string;
+    formatType: string;
+    pillar: string;
+    platform: Platform;
+    weekOf: string;
   }>;
 }
 
@@ -85,9 +109,37 @@ export interface ContentIntelligenceSummary {
   candidates: MediaCandidate[];
 }
 
+export interface PerformanceMetrics {
+  impressions: number;
+  engagements: number;
+  likes: number;
+  replies: number;
+  reposts: number;
+  quotes: number;
+  shares: number;
+  engagementRate: number | null;
+}
+
+export interface PerformancePost {
+  platform: Platform;
+  publishedAt: string;
+  bodyPreview: string;
+  externalUrl: string | null;
+  metrics: PerformanceMetrics;
+  formatType: string | null;
+  pillar: string | null;
+  topic: string | null;
+  objective: string | null;
+}
+
 export interface PerformanceContext {
-  /** Engagement metrics are not stored yet; delivery outcomes are real. */
+  /** True only when at least one real post metric sample was stored. */
   metricsAvailable: boolean;
+  coverage: {
+    postsPublished: number;
+    postsWithMetrics: number;
+  };
+  totals: PerformanceMetrics;
   publicationOutcomes: {
     published: number;
     failed: number;
@@ -99,12 +151,22 @@ export interface PerformanceContext {
     platform: Platform;
     published: number;
     failed: number;
+    impressions: number;
+    engagements: number;
+    engagementRate: number | null;
   }>;
+  topPosts: PerformancePost[];
+  underperformingPosts: PerformancePost[];
   recentPublished: Array<{
     platform: Platform;
     publishedAt: string;
     bodyPreview: string;
     externalUrl: string | null;
+    topic: string | null;
+    pillar: string | null;
+    formatType: string | null;
+    objective: string | null;
+    engagementRate: number | null;
   }>;
 }
 
@@ -126,6 +188,10 @@ export interface AiStrategySlot {
   topic: string;
   angle: string;
   format: string;
+  formatType: ContentFormatType;
+  purpose: PostPurpose;
+  rationale: string;
+  evidenceRefs: string[];
   caption: string;
   hashtags: string[];
   mediaIntent: "none" | "image";
@@ -139,4 +205,24 @@ export interface AiStrategyOutput {
   platforms: Platform[];
   recommendedFrequency: number;
   slots: AiStrategySlot[];
+}
+
+/** Structured output for the research + opportunity synthesis pass. */
+export interface AiResearchOpportunity {
+  title: string;
+  thesis: string;
+  whyNow: string;
+  suggestedAngle: string;
+  objective: string;
+  formatOptions: ContentFormatType[];
+  platformFit: Platform[];
+  evidenceFindingIds: string[];
+  score: number;
+  confidence: number;
+  expiresAt: string;
+}
+
+export interface AiResearchOutput {
+  opportunities: AiResearchOpportunity[];
+  report: IntelligenceReportSections;
 }

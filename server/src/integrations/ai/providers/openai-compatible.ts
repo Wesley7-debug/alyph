@@ -55,11 +55,13 @@ async function postCompletion(
         authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
-        model: env.AI_MODEL,
+        model: input.model || env.AI_MODEL,
         messages,
-        temperature: 0.5,
-        max_tokens: 4096,
-        ...(jsonMode ? { response_format: { type: "json_object" } } : {}),
+        temperature: input.temperature ?? 0.5,
+        max_tokens: input.maxTokens ?? 4096,
+        ...((input.json ?? jsonMode)
+          ? { response_format: { type: "json_object" } }
+          : {}),
       }),
       signal: AbortSignal.timeout(env.AI_TIMEOUT_MS),
     });
@@ -93,14 +95,16 @@ async function postCompletionWithRetry(
   input: AiGenerateInput,
   jsonMode: boolean,
   apiKey: string,
-): Promise<Response> {
+): Promise<{ response: Response; attempts: number }> {
   const maxAttempts = 3;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     const response = await postCompletion(input, jsonMode, apiKey);
     const transient = [429, 500, 502, 503, 504].includes(response.status);
 
-    if (!transient || attempt === maxAttempts) return response;
+    if (!transient || attempt === maxAttempts) {
+      return { response, attempts: attempt };
+    }
 
     const retryAfter = Number(response.headers.get("retry-after"));
     const delayMs = Number.isFinite(retryAfter) && retryAfter > 0
@@ -125,27 +129,30 @@ export function registerOpenAiCompatibleProvider(): void {
   registerAiProvider({
     id: env.AI_PROVIDER,
     async generate(input: AiGenerateInput): Promise<AiGenerateResult> {
+      const startedAt = Date.now();
       let response = await postCompletionWithRetry(input, env.AI_JSON_MODE, apiKey);
+      let attempts = response.attempts;
 
-      // A few compatible servers reject `response_format`. The strategy prompt
-      // still asks for JSON, so retrying without the flag is safe.
-      if (!response.ok && env.AI_JSON_MODE && response.status === 400) {
+      // A few compatible servers reject `response_format`. The prompt still
+      // asks for JSON, so retrying without the flag is safe.
+      if (!response.response.ok && env.AI_JSON_MODE && response.response.status === 400) {
         response = await postCompletionWithRetry(input, false, apiKey);
+        attempts += response.attempts;
       }
 
-      if (!response.ok) {
-        const body = await response.text().catch(() => "");
+      if (!response.response.ok) {
+        const body = await response.response.text().catch(() => "");
         log.warn("AI provider returned an error", {
           provider: env.AI_PROVIDER,
-          model: env.AI_MODEL,
-          status: response.status,
+          model: input.model || env.AI_MODEL,
+          status: response.response.status,
           body: body.slice(0, 500),
         });
 
-        if (response.status === 429 || response.status === 503) {
+        if (response.response.status === 429 || response.response.status === 503) {
           throw new HttpError(
             503,
-            "The AI service is temporarily busy. Your strategy request was not lost; please try again shortly.",
+            "The AI service is temporarily busy. Your request was not lost; please try again shortly.",
             "AI_PROVIDER_BUSY",
           );
         }
@@ -153,7 +160,7 @@ export function registerOpenAiCompatibleProvider(): void {
         throw new HttpError(502, "The AI provider could not generate a response.", "AI_PROVIDER_ERROR");
       }
 
-      const payload: unknown = await response.json().catch(() => null);
+      const payload: unknown = await response.response.json().catch(() => null);
       const text = contentOf(payload);
 
       if (!text) {
@@ -166,8 +173,10 @@ export function registerOpenAiCompatibleProvider(): void {
 
       return {
         provider: env.AI_PROVIDER,
-        model: modelOf(payload) ?? env.AI_MODEL,
+        model: modelOf(payload) ?? input.model ?? env.AI_MODEL,
         text,
+        attempts,
+        durationMs: Date.now() - startedAt,
       };
     },
   });

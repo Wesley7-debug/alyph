@@ -23,6 +23,7 @@
     "test:providers": "npm run test:providers -w @alyph/server",
     "test:ai": "npm run test:ai -w @alyph/server",
     "test:intelligence": "npm run test:intelligence -w @alyph/server",
+    "test:character": "npm run test:character -w @alyph/server",
     "setup": "node scripts/setup.mjs",
     "db:generate": "npm run db:generate -w @alyph/server",
     "db:migrate": "npm run db:migrate -w @alyph/server",

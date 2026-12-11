@@ -120,6 +120,129 @@ publishing still depends on enabled workers, account permissions and platform
 support. A plan is a set of choices for the week, not a promise that every
 planned idea will perform well.
 
+### The intelligence layer
+
+A longer prompt is not a strategy. The weekly pipeline now has five distinct,
+inspectable stages instead of asking one model for a better caption:
+
+1. **Brand intelligence.** `ensureBrandIntelligence` derives a structured
+   profile from the brand fields: voice, beliefs, disagreements, humour,
+   vocabulary, confidence, audience psychology, differentiation, topic
+   boundaries and anti-patterns. A model may enrich that profile, but a provider
+   failure still leaves a valid deterministic profile. The profile is versioned,
+   fingerprinted against the source fields, expires after 14 days and is
+   refreshed when the brand changes. It is the brand's editorial constitution,
+   not a style hint.
+2. **Research.** `runWeeklyResearch` reads only data Alyph is already allowed to
+   have: stored listening mentions, configured competitor terms, the brand's own
+   planned slots and real post metrics. It derives evidence-backed findings with
+   source excerpts, timestamps, confidence, relevance and a per-kind expiry.
+   Findings are deduplicated by fingerprint, so running research again updates
+   the same observation instead of inventing a new one. This is still
+   permission-bounded research, not general web or trend discovery.
+3. **Synthesis.** One `weekly-intelligence` AI pass turns the deterministic
+   finding set into a report and a small set of content opportunities. Every
+   opportunity must reference finding ids, and every claim must be traceable to
+   supplied evidence. If synthesis fails, deterministic findings and a fallback
+   report are used; the plan is never blocked by an optional AI layer.
+4. **Planning.** The `weekly-strategy` prompt now receives brand intelligence,
+   fresh findings, opportunities, prior topics and real performance evidence.
+   Every slot must declare an editorial `formatType`, a `purpose`, a `rationale`
+   and the `evidenceRefs` it relies on.
+5. **Editorial gate.** `evaluateStrategyPlan` runs before persistence. It blocks
+   duplicate ideas, repeated topics and recycled angles, flags generic AI
+   phrasing, unsupported first-hand or statistical claims, banned topics,
+   question-bait mixes and mono-format weeks. A failing first attempt is retried
+   once with a concrete critique; the better attempt is stored. The quality
+   report is kept with the plan and exposed through the API.
+
+The resulting `WeeklyIntelligenceReport` is persisted beside the strategy. It
+contains developments, audience signals, competitor observations, performance
+insights, strategic direction, experiments, reasoning, operator notes and
+evidence gaps. That makes a recommendation explainable after the fact instead of
+disappearing into a prompt.
+
+```mermaid
+flowchart LR
+  A[Brand fields] --> B[Brand intelligence]
+  C[Listening mentions] --> D[Findings with evidence]
+  E[Planned slots and real metrics] --> D
+  B --> F[Weekly synthesis]
+  D --> F
+  F --> G[Opportunities and report]
+  B --> H[Content plan]
+  D --> H
+  G --> H
+  H --> I[Deterministic editorial gate]
+  I -->|Fail| J[Retry with critique]
+  J --> I
+  I -->|Pass| K[Strategy plus intelligence report]
+  K --> L[Approve and schedule]
+  L --> M[Measured outcomes]
+  M --> D
+```
+
+### The character engine
+
+The weekly plan still answers "what could this brand publish next week?" It is not, by itself, a personality. The character engine adds the missing continuous self between plans:
+
+- **Persistent character memory.** `CharacterMemory` stores durable habits, recurring themes, stated opinions, running jokes, relationships, established narratives and recent conversations. It is seeded deterministically from brand intelligence, then updated from real behaviour and published replies. Each entry has confidence, evidence count, source, first/last seen and an expiry. It is separate from `BrandIntelligence` (what the brand is) and `AgentPolicy.memory` (which content patterns performed), so profile refreshes do not erase continuity.
+- **Spontaneous candidates, not calendar slots.** A cycle reads existing evidence: open research opportunities, fresh findings, recent listening conversations that are not already in the engagement inbox, and durable character thoughts. A memory candidate is only allowed through when the model can name a concrete new trigger. If there is no signal, there is no candidate and the correct outcome is silence.
+- **One character editor call.** `character-cycle` receives the character memory, recent behaviour, recent posts, brand boundaries and the candidate signals. It may propose at most two behaviours and must cite the candidate's evidence refs. It can return zero candidates. The model writes copy; it does not decide that publishing is allowed.
+- **Deterministic initiative gate.** `evaluateCharacterCandidate` scores relevance, novelty, timeliness, continuity, evidence, confidence and risk, then subtracts diversity and cadence penalties. It blocks banned or sensitive topics, unsupported first-hand or statistical claims, engagement bait, missing evidence, excessive repetition, a full daily cadence and platform/account failures. The result is `ACT`, `RECOMMEND` or `WAIT`.
+- **Behavioural repertoire.** Behaviours include observation, opinion, humour, question, reaction, update, story, community, educational and promotional. The gate notices when one behaviour dominates the recent mix and when the next post would repeat the last behaviour. This is what prevents seven educational variants.
+- **Act, recommend or stay quiet.** In shadow mode a decision is recorded with its draft for inspection; no post is created. In Autopilot, a post is created only when the agent policy allows `post`, the brand is in Autopilot, the account can publish, `AGENT_DRY_RUN=false`, the runtime is enabled and the current time is outside quiet hours. Otherwise the strongest idea becomes a draft or an explicit `WAIT` decision. At most one character post is created per cycle and the gate enforces a one-per-day/rolling-week cadence.
+- **Conversation continuity.** Reply generation now loads relationship and topic memory, previous replies to the same person and the brand's established positions. A deterministic guard rejects compliment-only acknowledgement, customer-service macros and engagement bait. If a praise or generic discussion mention has no useful contribution, the reply pipeline chooses not to draft a public reply instead of manufacturing one.
+- **Audit and inspection.** Every consideration is stored in `CharacterDecision` with the scores, risk, rationale, evidence refs, provider/model and resulting post id. `GET /api/agent/character` returns memory, recent decisions and behaviour mix; `POST /api/agent/character` enqueues a manual cycle through the same durable task queue. The scheduler runs `agent.character` for enabled brands every six hours.
+
+```mermaid
+flowchart LR
+  A[Brand intelligence] --> C[Character context]
+  B[Character memory] --> C
+  D[Research findings and opportunities] --> C
+  E[Live conversations] --> C
+  F[Recent behaviour and posts] --> C
+  C --> G[Deterministic candidate discovery]
+  G -->|No signal| H[WAIT decision]
+  G --> I[Character editor: at most two behaviours]
+  I --> J[Deterministic initiative gate]
+  J -->|WAIT| H
+  J -->|ACT and Autopilot allowed| K[Create and schedule post]
+  J -->|RECOMMEND| L[Create reviewable draft or record draft only]
+  K --> M[Character memory and behaviour history]
+  L --> M
+  H --> N[Record rationale]
+```
+
+The acceptance test is behavioural, not a caption assertion: `npm run test:character` replays seven consecutive days of evidence over the same brand. It expects at least four different behaviour types, no educational monoculture, and one explicit no-publish day when the only remaining idea is recycled. The test uses the real deterministic gate; only the candidate copy is synthetic.
+
+### What Alyph still cannot know
+
+- There is no general news, web-trend or competitor-performance discovery
+  service. Findings come from configured listening, the brand's own history and
+  measured metrics. If evidence is thin, the report says so in `evidenceGaps`.
+- Post metrics only exist when the observation worker has stored real samples.
+  The planner reports `metricsAvailable: false` rather than guessing from
+  delivery counts.
+- Performance patterns are correlations in a small sample. They are framed as
+  experiments, never as proof that a format caused an outcome.
+- Brand intelligence may infer audience psychology and voice, but it must not
+  invent customer stories, personal experience, statistics, awards or results.
+- The editorial gate catches mechanical failure modes. It cannot judge whether
+  an idea is genuinely interesting; the prompt and human review still matter.
+
+### AI execution and observability
+
+AI calls route by task: reasoning-heavy work (`brand-intelligence`,
+`weekly-intelligence`, `weekly-strategy`) can use `AI_REASONING_MODEL`, short
+tasks can use `AI_FAST_MODEL`, and `AI_FALLBACK_MODEL` is tried once when the
+primary model fails. Structured JSON tasks are validated by `generateStructured`
+and retried with the validation error appended to the prompt. Every call writes
+an append-only `AiGenerationRun` row with task, provider, model, status,
+attempts, duration and a sanitized error, without storing prompt or source text.
+The provider adapter still retries transient HTTP failures with backoff and can
+fall back from JSON mode when a compatible server rejects `response_format`.
+
 ### What Autopilot means in the current code
 
 Autopilot is the brand's permission for routine supported work to proceed
@@ -136,12 +259,16 @@ delivery needs `PUBLISH_WORKER_ENABLED`; and conversation research and replies
 need `LISTENING_WORKER_ENABLED`. These remain separate deployment switches, so
 an operator can disable a worker without turning off the whole API.
 
-Supported posts use the existing strategy and publication queue. Supported
-automatic replies use the Engagement workflow, which checks platform, intent,
-relevance, human-review flags, idempotency and daily limits immediately before
-publishing. `AgentAction` rows remain explainable proposals; approving one does
-not currently dispatch it. The agent does not autonomously send DMs,
-follow-ups, likes or follows.
+Supported posts use the existing strategy and publication queue. The character
+engine can also create a spontaneous post, but only when the deterministic gate
+returns `ACT` and the runtime, dry-run, agent mode, brand Autopilot, allowed
+`post` action, quiet hours and account publish checks all permit it; otherwise
+it stays a draft or a recommendation. The scheduler enqueues `agent.character`
+every six hours, not a daily posting quota. Supported automatic replies use the
+Engagement workflow, which checks platform, intent, relevance, human-review
+flags, idempotency and daily limits immediately before publishing. `AgentAction`
+rows remain explainable proposals; approving one does not currently dispatch it.
+The agent does not autonomously send DMs, follow-ups, likes or follows.
 
 ### What the person using Alyph needs to do
 
@@ -159,7 +286,7 @@ Discovery currently uses configured keywords and the registered X and Bluesky se
 
 ## Why the current agent feels like a scheduler
 
-The current agent runner dispatches account observation, listening discovery, and analysis. Its scheduler enqueues durable tasks at configured intervals. Observation reads connected account mentions and metrics; discovery uses configured listening terms and the registered platform search adapters; analysis creates proposals and performance-memory insights. The `AgentPolicy` defaults to disabled and `shadow`; Brand Autopilot switches it to enabled `autopilot`.
+The current agent runner dispatches account observation, listening discovery, research synthesis and analysis. Its scheduler enqueues durable tasks at configured intervals. Observation reads connected account mentions and metrics; discovery uses configured listening terms and the registered platform search adapters; the daily research task refreshes evidence-backed findings and opportunities before the next weekly plan; analysis creates proposals and performance-memory insights. The `AgentPolicy` defaults to disabled and `shadow`; Brand Autopilot switches it to enabled `autopilot`.
 
 `agent.execution.service.ts` is the second hand. After every analysis it claims low and medium-risk `reply` proposals and runs them through the existing engagement pipeline, so `AGENT_DRY_RUN`, the brand and agent mode, quiet hours, and the hourly/daily caps all still apply. High and critical proposals (complaints, legal or safety language) are never claimed automatically; they stay `PROPOSED` for a person. The approval endpoint claims the same row first, so a human click and an Autopilot sweep can never both send one reply, then drafts and publishes it through the same path with `actorType: "user"` in the audit trail.
 
@@ -196,7 +323,7 @@ The provider contract is optional for observation methods so a platform can trut
 
 ## Runtime deployment
 
-- `AGENT_RUNTIME_ENABLED` starts the durable observe/discover/analyze agent worker.
+- `AGENT_RUNTIME_ENABLED` starts the durable observe/discover/analyze/research/character agent worker.
 - `AGENT_DRY_RUN` defaults to `true`, which keeps the agent to observation and reporting. Set it to `false` in production for the Autopilot hand to send replies; while it is `true` every proposal stays a proposal.
 - `LISTENING_WORKER_ENABLED` starts keyword listening independently; it processes only opted-in brands.
 - `PUBLISH_WORKER_ENABLED` controls scheduled post delivery and the existing weekly strategy autopilot.
@@ -206,7 +333,7 @@ The provider contract is optional for observation methods so a platform can trut
 
 1. Wire up the existing agent worker, expose operator controls, and make each worker's startup switch independent. **Implemented.**
 2. Connect discovery to the durable, deduplicated opportunity queue. **Implemented for configured keyword listening.**
-3. Add AI-assisted ranking and contextual drafts with retrieval from brand memory and prior conversation history. Recent analyzed conversations and learned performance insights now inform strategy generation.
+3. Add AI-assisted ranking and contextual drafts with retrieval from brand memory and prior conversation history. Recent analyzed conversations and learned performance insights now inform strategy generation. **Character memory, spontaneous initiative and conversation-aware replies are implemented.**
 4. Expand deterministic policy evaluation and idempotent execution, initially for low-risk replies on adapters that support them. **Implemented for low and medium-risk replies; high and critical proposals stay with a human.**
 5. Add outcome review and memory updates from measured results. **Post-performance insights are implemented and included in future strategy prompts.**
 6. Implement remaining platform adapters only when credentials, scopes, review status and provider APIs are available.

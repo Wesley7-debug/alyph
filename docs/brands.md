@@ -18,6 +18,7 @@ rather than in a separate `BrandMemory` table, so loading a brand is one query.
 | --- | --- |
 | Brand CRUD | Implemented, one per user |
 | AI memory (summary, pillars, values) | Implemented on `Brand` |
+| Structured brand intelligence | Implemented in `BrandIntelligence`, derived then AI-enriched |
 | Autonomy per brand | Stored and editable (`approve`, `autopilot`) |
 | Brand ↔ social account attachment | Not needed: accounts share the user scope |
 | Personality-led content and replies | Used in strategy and reply prompts |
@@ -31,7 +32,8 @@ rather than in a separate `BrandMemory` table, so loading a brand is one query.
 | Service | `server/src/features/brands/brands.service.ts` |
 | Validation | `server/src/features/brands/brands.validators.ts` |
 | Serializer | `server/src/features/brands/brands.serializer.ts` |
-| Shared contracts | `shared/src/brands.ts` |
+| Brand intelligence | `server/src/features/brands/intelligence/brand-intelligence.service.ts` |
+| Shared contracts | `shared/src/brands.ts`, `shared/src/intelligence.ts` |
 | Prisma models | `server/prisma/schema.prisma` |
 | Migrations | `server/prisma/migrations/20261119120000_add_brands/`, `20261119130000_merge_brand_memory/` |
 | Brands settings panel | `client/src/features/brands/BrandsSettings.tsx` |
@@ -62,6 +64,16 @@ rather than in a separate `BrandMemory` table, so loading a brand is one query.
   items.
 - `updatedAt` doubles as the memory version shown in the editor.
 
+### `BrandIntelligence`
+
+A one-to-one extension of `Brand` that stores the structured editorial profile
+used by strategy and reply generation: voice, beliefs, disagreements, humour,
+vocabulary, confidence, audience psychology, differentiation, topic boundaries
+and anti-patterns. `profile` is validated JSON so new dimensions can be added
+without a destructive migration. The row is fingerprinted against the source
+brand fields and expires after 14 days. AI enrichment is best-effort; a provider
+failure leaves the deterministic baseline valid.
+
 ### Migration history
 
 `20261119120000_add_brands` created `Brand` and a 1:1 `BrandMemory` table.
@@ -80,6 +92,8 @@ brands owned by the authenticated user.
 | `GET` | `/api/brands` | — | `200 Brand[]` (zero or one item) |
 | `POST` | `/api/brands` | `BrandInput` | `201 Brand` |
 | `GET` | `/api/brands/:brandId` | — | `200 Brand` |
+| `GET` | `/api/brands/:brandId/intelligence` | — | `200 BrandIntelligence \| null` |
+| `POST` | `/api/brands/:brandId/intelligence/refresh` | — | `200 BrandIntelligence` |
 | `PATCH` | `/api/brands/:brandId` | `BrandUpdateInput` | `200 Brand` |
 | `DELETE` | `/api/brands/:brandId` | — | `204 No Content` |
 
@@ -148,9 +162,9 @@ invent current events.
 
 ## Next steps
 
-- Generate a first draft of the memory fields from the profile with
-  `aiService.generate`, then let the user edit them here.
-- Feed the brand context into the weekly strategy and caption prompts.
+- Expose brand intelligence in Settings so the user can inspect and refresh the
+  derived voice, beliefs, audience and topic boundaries.
+- Let the user edit or veto inferred anti-patterns without editing the raw JSON.
 - If multi-business support is ever reintroduced, add a `BrandSocialAccount`
   join table instead of putting `brandId` on `SocialAccount`; one platform
   account may serve more than one business.

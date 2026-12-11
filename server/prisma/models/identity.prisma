@@ -48,6 +48,13 @@ model User {
   agentPolicy       AgentPolicy?
   agentTasks        AgentTask[]
   agentActions      AgentAction[]
+  characterMemories CharacterMemory[]
+  characterDecisions CharacterDecision[]
+
+  brandIntelligence    BrandIntelligence?
+  researchFindings     ResearchFinding[]
+  contentOpportunities ContentOpportunity[]
+  intelligenceReports  WeeklyIntelligenceReport[]
 }
 
 model BillingSubscription {
@@ -153,4 +160,11 @@ model Brand {
   agentPolicy       AgentPolicy?
   agentTasks        AgentTask[]
   agentActions      AgentAction[]
+  characterMemories CharacterMemory[]
+  characterDecisions CharacterDecision[]
+
+  intelligence         BrandIntelligence?
+  researchFindings     ResearchFinding[]
+  contentOpportunities ContentOpportunity[]
+  intelligenceReports  WeeklyIntelligenceReport[]
 }

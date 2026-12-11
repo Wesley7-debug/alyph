@@ -4,11 +4,16 @@
 // content calendar. Tasks are persisted in PostgreSQL, claimed with a lease,
 // and retried with backoff.
 //
-// The schema is deliberately limited to three tables:
+// The runtime tables are deliberately small:
 //
 // 1. AgentPolicy  - per-brand opt-in, limits, memory and metric state.
 // 2. AgentTask    - durable queue entry and the execution/run record.
 // 3. AgentAction  - reviewable proposals and their observation snapshot.
+// 4. CharacterMemory   - durable habits, themes, opinions, jokes, relationships,
+//                        narratives and conversations that give the brand a
+//                        continuing social character.
+// 5. CharacterDecision - append-only record of what the character considered
+//                        and whether it acted, recommended or stayed quiet.
 //
 // Observations, metric samples and learned insights live in JSONB columns on
 // AgentTask/AgentPolicy. This keeps the runtime explainable without a separate
@@ -118,6 +123,103 @@ model AgentTask {
   @@index([concurrencyKey, status])
   @@index([kind, status])
   @@index([brandId, finishedAt])
+}
+
+/// Durable character memory. This is intentionally separate from
+/// BrandIntelligence (what the brand is) and AgentPolicy.memory (what content
+/// patterns performed). It records the ongoing social self: Habits, recurring
+/// themes, stated opinions, running jokes, relationships, established
+/// narratives and conversations that should not be reinvented on every run.
+model CharacterMemory {
+  id String @id @default(cuid())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  brandId String
+  brand   Brand  @relation(fields: [brandId], references: [id], onDelete: Cascade)
+
+  /// "habit" | "theme" | "opinion" | "joke" | "relationship" | "narrative"
+  /// | "conversation" | "behavior"
+  kind String
+
+  /// Stable key inside the kind, for example "topic:ai-agents" or
+  /// "person:@alice".
+  key String
+
+  /// Compact, human-readable memory. It is context, not publishable copy.
+  content String
+
+  /// Structured support such as platform, author handle, topic or stance.
+  metadata Json?
+
+  confidence    Float @default(0.5)
+  evidenceCount Int   @default(1)
+  source        String @default("character_engine")
+
+  firstSeenAt DateTime @default(now())
+  lastSeenAt  DateTime @default(now())
+  expiresAt   DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([brandId, kind, key])
+  @@index([brandId, kind, lastSeenAt])
+  @@index([brandId, expiresAt])
+}
+
+/// Append-only record of what the agent considered and what it decided. It
+/// makes "do nothing" and "recommend rather than publish" first-class,
+/// auditable outcomes instead of invisible omissions.
+model CharacterDecision {
+  id String @id @default(cuid())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  brandId String
+  brand   Brand  @relation(fields: [brandId], references: [id], onDelete: Cascade)
+
+  /// "ACT" | "RECOMMEND" | "WAIT"
+  decision String
+
+  /// A social behaviour, such as "observation", "humor", "opinion",
+  /// "question", "reaction", "update", "story" or "community".
+  behaviorType String
+
+  /// "opportunity" | "finding" | "conversation" | "continuation" | "memory"
+  sourceType String
+  sourceId   String?
+
+  platform String?
+  title    String @default("")
+  topic    String @default("")
+  angle    String @default("")
+
+  score       Float @default(0)
+  relevance   Float @default(0)
+  novelty     Float @default(0)
+  timeliness  Float @default(0)
+  continuity  Float @default(0)
+  risk        String @default("low")
+  confidence  Float @default(0.5)
+
+  /// Why this decision was made, including the reason to stay quiet.
+  rationale String @default("")
+
+  /// Draft, scoring detail, evidenceRefs, platform fit and resulting post id.
+  payload Json?
+
+  /// Stable key so repeated sweeps cannot create the same decision twice.
+  fingerprint String
+
+  createdAt DateTime @default(now())
+
+  @@unique([brandId, fingerprint])
+  @@index([brandId, createdAt])
+  @@index([brandId, behaviorType, createdAt])
+  @@index([brandId, decision, createdAt])
 }
 
 /// A proposed or executed action. In shadow mode every row is a proposal that

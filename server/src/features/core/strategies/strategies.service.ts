@@ -5,6 +5,7 @@ import type {
   Platform,
   StrategyFilters,
   StrategyPlanningResult,
+  StrategyQualityReport,
   WeeklyStrategy,
 } from "@alyph/shared";
 import { aiService } from "../../../integrations/ai/ai.service";
@@ -23,6 +24,11 @@ import {
 } from "../../../infrastructure/time/timezone";
 import { loadBusinessContext } from "./intelligence/business-context";
 import { selectMediaForSlot } from "./intelligence/content-intelligence";
+import {
+  critiqueText,
+  evaluateStrategyPlan,
+} from "./intelligence/content-diversity";
+import { runWeeklyResearch } from "./intelligence/research-intelligence";
 import type {
   AiStrategyOutput,
   AiStrategySlot,
@@ -152,6 +158,7 @@ function compactContext(
   context: BusinessContext,
   input: GenerateStrategyInput,
   platforms: Platform[],
+  quality: StrategyQualityReport | null,
 ): Prisma.InputJsonValue {
   return {
     generatedAt: context.generatedAt,
@@ -169,6 +176,22 @@ function compactContext(
     performance: context.performance,
     learnedInsights: context.learnedInsights,
     research: context.research,
+    researchFindings: context.researchFindings.map((finding) => ({
+      id: finding.id,
+      kind: finding.kind,
+      title: finding.title,
+      confidence: finding.confidence,
+      relevance: finding.relevance,
+      expiresAt: finding.expiresAt,
+    })),
+    opportunities: context.opportunities.map((opportunity) => ({
+      id: opportunity.id,
+      title: opportunity.title,
+      score: opportunity.score,
+      confidence: opportunity.confidence,
+      expiresAt: opportunity.expiresAt,
+    })),
+    quality,
     focus: input.focus ?? null,
     platforms,
     postsPerWeek: input.postsPerWeek ?? DEFAULT_POSTS_PER_WEEK,
@@ -249,6 +272,10 @@ function slotCreates(slots: PlannedSlot[]): Prisma.StrategySlotCreateWithoutStra
     topic: slot.topic,
     angle: slot.angle,
     format: slot.format,
+    formatType: slot.formatType,
+    purpose: slot.purpose,
+    rationale: slot.rationale,
+    evidenceRefs: slot.evidenceRefs,
     caption: slot.caption,
     hashtags: slot.hashtags,
     mediaIntent: slot.mediaIntent,
@@ -380,6 +407,25 @@ export async function generateStrategy(
     }
   }
 
+  const research = await runWeeklyResearch({
+    userId,
+    brand: context.brand,
+    brandIntelligence: context.brandIntelligence
+      ? {
+          profile: context.brandIntelligence,
+          antiPatterns: context.antiPatterns,
+        }
+      : null,
+    performance: context.performance,
+    content: context.content,
+    platforms,
+  });
+
+  // The plan must be written against this run's fresh evidence, not whatever
+  // happened to be loaded before research completed.
+  context.researchFindings = research.findings;
+  context.opportunities = research.opportunities;
+
   const platformSpecs = platforms
     .map((platform) => getPlatformSpec(platform))
     .filter((spec): spec is PlatformSpec => spec !== null);
@@ -397,34 +443,92 @@ export async function generateStrategy(
     platformSpecs,
   });
 
-  const aiResult = await aiService.generate({
-    task: "weekly-strategy",
-    system: prompt.system,
-    prompt: prompt.prompt,
-    brandId: context.brand.id,
-    metadata: {
-      weekOf: weekOfKey,
-      platforms,
-      postsPerWeek,
-    },
-  });
+  let parsed: AiStrategyOutput | null = null;
+  let aiResult: Awaited<ReturnType<typeof aiService.generate>> | null = null;
+  let quality: StrategyQualityReport | null = null;
+  let critique: string | null = null;
 
-  let parsed: AiStrategyOutput;
-
-  try {
-    parsed = parseAiStrategyOutput(aiResult.text, platforms, postsPerWeek);
-  } catch (error) {
-    log.warn("Rejected AI strategy output", {
-      provider: aiResult.provider,
-      model: aiResult.model,
-      reason: error instanceof Error ? error.message : error,
-      characters: aiResult.text.length,
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    const result = await aiService.generate({
+      task: "weekly-strategy",
+      system: prompt.system,
+      prompt: critique ? `${prompt.prompt}\n\n${critique}` : prompt.prompt,
+      brandId: context.brand.id,
+      userId,
+      metadata: {
+        weekOf: weekOfKey,
+        platforms,
+        postsPerWeek,
+        attempt,
+        findings: research.findings.length,
+        opportunities: research.opportunities.length,
+      },
     });
 
+    let candidate: AiStrategyOutput;
+
+    try {
+      candidate = parseAiStrategyOutput(result.text, platforms, postsPerWeek);
+    } catch (error) {
+      log.warn("Rejected AI strategy output", {
+        provider: result.provider,
+        model: result.model,
+        attempt,
+        reason: error instanceof Error ? error.message : error,
+        characters: result.text.length,
+      });
+
+      if (attempt < 2) {
+        critique =
+          "The previous response could not be parsed as the required weekly plan. Return one valid JSON object with exactly the requested shape.";
+        continue;
+      }
+
+      if (parsed) break;
+
+      throw new HttpError(
+        502,
+        "The AI returned a weekly plan we couldn't validate. Please try again.",
+        "STRATEGY_INVALID_AI_OUTPUT",
+      );
+    }
+
+    const evaluation = evaluateStrategyPlan(candidate, {
+      context,
+      postsPerWeek,
+    });
+
+    if (!quality || evaluation.score > quality.score) {
+      parsed = candidate;
+      aiResult = result;
+      quality = evaluation;
+    }
+
+    if (evaluation.passed) break;
+
+    critique = critiqueText(evaluation);
+
+    log.warn("Strategy plan failed the editorial gate", {
+      attempt,
+      score: evaluation.score,
+      blocking: evaluation.issues.filter((issue) => issue.severity === "blocking")
+        .length,
+    });
+  }
+
+  if (!parsed || !aiResult || !quality) {
     throw new HttpError(
       502,
-      "The AI returned a weekly plan we couldn't validate. Please try again.",
-      "STRATEGY_INVALID_AI_OUTPUT",
+      "The AI did not return a usable weekly plan. Please try again.",
+      "STRATEGY_EMPTY",
+    );
+  }
+
+  if (!quality.passed) {
+    throw new HttpError(
+      502,
+      "The proposed plan repeated itself or broke the brand's editorial rules. Please regenerate with a different focus.",
+      "STRATEGY_LOW_QUALITY",
     );
   }
 
@@ -468,8 +572,29 @@ export async function generateStrategy(
       : context.brand.objectives.length > 0
         ? context.brand.objectives
         : [...new Set(normalizedSlots.map((slot) => slot.objective))];
-  const contextSnapshot = compactContext(context, input, platforms);
+  const contextSnapshot = compactContext(context, input, platforms, quality);
   const creates = slotCreates(normalizedSlots);
+  const reportData = {
+    sections: research.report as unknown as Prisma.InputJsonValue,
+    findingIds: research.findings.map((finding) => finding.id),
+    opportunityIds: research.opportunities.map(
+      (opportunity) => opportunity.id,
+    ),
+    evidenceCount: research.evidenceCount,
+    aiProvider: research.provider,
+    aiModel: research.model,
+  };
+  const reportCreate = {
+    userId,
+    brandId: context.brand.id,
+    weekOf,
+    ...reportData,
+  };
+  const reportUpdate = {
+    weekOf,
+    ...reportData,
+    generatedAt: new Date(),
+  };
 
   const record = await prisma.$transaction(
     async (tx) => {
@@ -495,6 +620,12 @@ export async function generateStrategy(
               deleteMany: {},
               create: creates,
             },
+            intelligenceReport: {
+              upsert: {
+                create: reportCreate,
+                update: reportUpdate,
+              },
+            },
           },
           include: strategyInclude,
         });
@@ -517,12 +648,36 @@ export async function generateStrategy(
           aiProvider: aiResult.provider,
           aiModel: aiResult.model,
           slots: { create: creates },
+          intelligenceReport: { create: reportCreate },
         },
         include: strategyInclude,
       });
     },
     { maxWait: 5_000, timeout: 15_000 },
   );
+
+  // Keep the opportunity pool honest: evidence that was actually used in the
+  // plan should not be proposed again as if it were still untouched.
+  const evidenceRefs = new Set(
+    normalizedSlots.flatMap((slot) => slot.evidenceRefs),
+  );
+  const usedOpportunityIds = research.opportunities
+    .map((opportunity) => opportunity.id)
+    .filter((id) => evidenceRefs.has(id));
+
+  if (usedOpportunityIds.length > 0) {
+    await prisma.contentOpportunity
+      .updateMany({
+        where: { brandId: context.brand.id, id: { in: usedOpportunityIds } },
+        data: { status: "USED" },
+      })
+      .catch((error: unknown) => {
+        log.warn("Could not mark used opportunities", {
+          brandId: context.brand.id,
+          error: error instanceof Error ? error.message : error,
+        });
+      });
+  }
 
   return toWeeklyStrategy(record);
 }

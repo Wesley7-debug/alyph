@@ -18,9 +18,13 @@ function isDue(
   );
 }
 
+const RESEARCH_INTERVAL_MINUTES = 24 * 60;
+const CHARACTER_INTERVAL_MINUTES = 6 * 60;
+
 /**
- * Enqueues observation, listening discovery, and analysis for enabled brands.
- * Stable interval-bucket keys keep repeated worker ticks idempotent.
+ * Enqueues observation, listening discovery, weekly research synthesis and
+ * analysis for enabled brands. Stable interval-bucket keys keep repeated worker
+ * ticks idempotent.
  */
 export async function scheduleAgentTasks(
   now: Date = new Date(),
@@ -40,7 +44,7 @@ export async function scheduleAgentTasks(
   if (policies.length === 0) return 0;
 
   const brandIds = policies.map((policy) => policy.brandId);
-  const [listeningPolicies, activeKeywordGroups] = await Promise.all([
+  const [listeningPolicies, activeKeywordGroups, researchRuns, characterRuns] = await Promise.all([
     prisma.engagementPolicy.findMany({
       where: { brandId: { in: brandIds }, listeningEnabled: true },
       select: { userId: true, brandId: true, lastListeningSyncAt: true },
@@ -50,9 +54,33 @@ export async function scheduleAgentTasks(
       where: { brandId: { in: brandIds }, isActive: true },
       _count: { _all: true },
     }),
+    prisma.agentTask.groupBy({
+      by: ["brandId"],
+      where: {
+        brandId: { in: brandIds },
+        kind: AGENT_TASK_KINDS.research,
+        status: "SUCCEEDED",
+      },
+      _max: { finishedAt: true },
+    }),
+    prisma.agentTask.groupBy({
+      by: ["brandId"],
+      where: {
+        brandId: { in: brandIds },
+        kind: AGENT_TASK_KINDS.character,
+        status: { in: ["SUCCEEDED", "SKIPPED"] },
+      },
+      _max: { finishedAt: true },
+    }),
   ]);
   const listeningByBrand = new Map(
     listeningPolicies.map((policy) => [policy.brandId, policy]),
+  );
+  const lastResearchByBrand = new Map(
+    researchRuns.map((run) => [run.brandId, run._max.finishedAt]),
+  );
+  const lastCharacterByBrand = new Map(
+    characterRuns.map((run) => [run.brandId, run._max.finishedAt]),
   );
   const keywordsByBrand = new Set(
     activeKeywordGroups
@@ -90,6 +118,34 @@ export async function scheduleAgentTasks(
         kind: AGENT_TASK_KINDS.analyze,
         priority: 5,
         intervalMinutes: policy.analyzeIntervalMinutes,
+      });
+    }
+
+    if (
+      isDue(
+        lastResearchByBrand.get(policy.brandId) ?? null,
+        RESEARCH_INTERVAL_MINUTES,
+        now,
+      )
+    ) {
+      work.push({
+        kind: AGENT_TASK_KINDS.research,
+        priority: 6,
+        intervalMinutes: RESEARCH_INTERVAL_MINUTES,
+      });
+    }
+
+    if (
+      isDue(
+        lastCharacterByBrand.get(policy.brandId) ?? null,
+        CHARACTER_INTERVAL_MINUTES,
+        now,
+      )
+    ) {
+      work.push({
+        kind: AGENT_TASK_KINDS.character,
+        priority: 7,
+        intervalMinutes: CHARACTER_INTERVAL_MINUTES,
       });
     }
 

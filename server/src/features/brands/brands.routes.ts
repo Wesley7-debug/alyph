@@ -6,7 +6,9 @@ import {
   deleteBrand,
   generateBrandProfile,
   getBrand,
+  getBrandIntelligence,
   listBrands,
+  refreshBrandIntelligenceHandler,
   updateBrand,
 } from "./brands.controller";
 
@@ -25,6 +27,13 @@ const brandProfileGenerationLimit = rateLimit({
 router.get("/", listBrands);
 router.post("/generate", brandProfileGenerationLimit, generateBrandProfile);
 router.post("/", createBrand);
+
+router.get("/:brandId/intelligence", getBrandIntelligence);
+router.post(
+  "/:brandId/intelligence/refresh",
+  brandProfileGenerationLimit,
+  refreshBrandIntelligenceHandler,
+);
 
 router.get("/:brandId", getBrand);
 router.patch("/:brandId", updateBrand);

@@ -394,6 +394,12 @@ const usingGemini = aiProvider === "gemini";
 const aiModel =
   process.env.AI_MODEL?.trim() ||
   (usingGemini ? "gemini-2.5-flash" : "gpt-4.1-mini");
+/** Optional stronger model for research and editorial reasoning. */
+const aiReasoningModel = process.env.AI_REASONING_MODEL?.trim() || null;
+/** Optional cheaper model for short, low-risk tasks. */
+const aiFastModel = process.env.AI_FAST_MODEL?.trim() || null;
+/** Optional fallback model used when the primary model fails repeatedly. */
+const aiFallbackModel = process.env.AI_FALLBACK_MODEL?.trim() || null;
 const aiBaseUrl = (
   process.env.AI_BASE_URL?.trim() ||
   (usingGemini
@@ -518,6 +524,9 @@ export const env = {
   AI_API_KEY: aiApiKey,
   AI_PROVIDER: aiProvider,
   AI_MODEL: aiModel,
+  AI_REASONING_MODEL: aiReasoningModel,
+  AI_FAST_MODEL: aiFastModel,
+  AI_FALLBACK_MODEL: aiFallbackModel,
   AI_BASE_URL: aiBaseUrl,
   AI_TIMEOUT_MS: aiTimeoutMs,
   AI_JSON_MODE: aiJsonModeRaw === "true",
