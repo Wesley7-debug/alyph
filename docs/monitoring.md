@@ -123,17 +123,11 @@ GET /api/health/keep-alive
 Authorization: Bearer <KEEP_ALIVE_TOKEN>
 ```
 
-Response:
+Response: `200 OK` with an empty body.
 
-```json
-{
-  "status": "ok",
-  "service": "alyph-api",
-  "timestamp": "2026-12-05T20:00:00.000Z",
-  "pingId": "cm...",
-  "uptimeSeconds": 3600
-}
-```
+The endpoint deliberately returns no data so cron providers with strict response
+size limits cannot disable the job. The ping is recorded and worker health is
+verified in the background after the response is sent.
 
 ### Admin monitoring
 

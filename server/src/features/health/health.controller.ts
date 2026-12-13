@@ -47,10 +47,10 @@ export const getHealth: RequestHandler = (_req, res) => {
 };
 
 /**
- * External scheduler endpoint. It returns a deliberately tiny body before any
- * database work so cron providers with strict response-size limits never
- * disable the job. The ping record and worker verification happen afterwards,
- * off the request path.
+ * External scheduler endpoint. It returns an empty 200 before any database
+ * work so cron providers with strict response-size limits never disable the
+ * job. The ping record and worker verification happen afterwards, off the
+ * request path.
  */
 export const getKeepAlive: RequestHandler = (req, res) => {
   if (!env.KEEP_ALIVE_TOKEN) {
@@ -76,7 +76,7 @@ export const getKeepAlive: RequestHandler = (req, res) => {
   const ipHash = hashIp(req.ip ?? req.socket.remoteAddress);
 
   res.setHeader("Cache-Control", "no-store");
-  res.status(200).type("text/plain").send("ok");
+  res.status(200).end();
 
   setImmediate(() => {
     void recordAndVerifyKeepAlive({
