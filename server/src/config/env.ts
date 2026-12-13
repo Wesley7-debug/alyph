@@ -250,6 +250,68 @@ if (
   process.exit(1);
 }
 
+function readIntegerEnv(
+  name: string,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  const value = Number(process.env[name] ?? fallback);
+  if (!Number.isInteger(value) || value < min || value > max) {
+    console.error(`${name} must be an integer between ${min} and ${max}.`);
+    process.exit(1);
+  }
+  return value;
+}
+
+// X bills per request and per returned post, so it gets a deliberately slower
+// and smaller schedule than the free platforms. The defaults are sized for a
+// small single-brand pilot at roughly $5/month of X credits, including author
+// expansion and a couple of posts per week. Raise them only with a budget.
+const xProOnly = readBooleanEnv("X_PRO_ONLY", true);
+const xListeningIntervalMinutes = readIntegerEnv(
+  "X_LISTENING_INTERVAL_MINUTES",
+  2 * 24 * 60,
+  15,
+  30 * 24 * 60,
+);
+const xListeningMaxResults = readIntegerEnv(
+  "X_LISTENING_MAX_RESULTS",
+  10,
+  10,
+  100,
+);
+const xListeningMaxKeywords = readIntegerEnv(
+  "X_LISTENING_MAX_KEYWORDS",
+  1,
+  1,
+  20,
+);
+const xObserveIntervalMinutes = readIntegerEnv(
+  "X_OBSERVE_INTERVAL_MINUTES",
+  2 * 24 * 60,
+  15,
+  30 * 24 * 60,
+);
+const xObserveMaxMentions = readIntegerEnv(
+  "X_OBSERVE_MAX_MENTIONS",
+  5,
+  5,
+  100,
+);
+const xObserveMaxPosts = readIntegerEnv(
+  "X_OBSERVE_MAX_POSTS",
+  5,
+  1,
+  100,
+);
+const xMetricsMaxPosts = readIntegerEnv(
+  "X_METRICS_MAX_POSTS",
+  5,
+  1,
+  100,
+);
+
 const publishWorkerEnabledRaw = (
   process.env.PUBLISH_WORKER_ENABLED ?? "true"
 )
@@ -508,6 +570,14 @@ export const env = {
   BSKY_OAUTH_CLIENT_METADATA_URL: blueskyOAuthMetadataUrl,
   X_CLIENT_ID: xClientId,
   X_CLIENT_SECRET: xClientSecret,
+  X_PRO_ONLY: xProOnly,
+  X_LISTENING_INTERVAL_MINUTES: xListeningIntervalMinutes,
+  X_LISTENING_MAX_RESULTS: xListeningMaxResults,
+  X_LISTENING_MAX_KEYWORDS: xListeningMaxKeywords,
+  X_OBSERVE_INTERVAL_MINUTES: xObserveIntervalMinutes,
+  X_OBSERVE_MAX_MENTIONS: xObserveMaxMentions,
+  X_OBSERVE_MAX_POSTS: xObserveMaxPosts,
+  X_METRICS_MAX_POSTS: xMetricsMaxPosts,
   X_OAUTH_REDIRECT_URI: xOauthRedirectUri,
   X_OAUTH_SCOPE: xOauthScope,
   PUBLISH_WORKER_ENABLED: publishWorkerEnabledRaw === "true",

@@ -137,7 +137,15 @@ export function readMetricState(value: unknown): AgentMetricState {
     }
   }
 
-  return { posts, accounts, snapshots };
+  const platformsObservedAt: Record<string, string> = {};
+  if (isRecord(root.platformsObservedAt)) {
+    for (const [key, value] of Object.entries(root.platformsObservedAt)) {
+      const timestamp = stringOrNull(value);
+      if (timestamp) platformsObservedAt[key] = timestamp;
+    }
+  }
+
+  return { posts, accounts, snapshots, platformsObservedAt };
 }
 
 export function readMemoryState(value: unknown): AgentMemoryState {
@@ -189,5 +197,10 @@ export function pruneMetricState(
       ),
     ),
     snapshots: state.snapshots,
+    platformsObservedAt: Object.fromEntries(
+      Object.entries(state.platformsObservedAt ?? {}).filter(([, value]) =>
+        isRecent(value)
+      ),
+    ),
   };
 }

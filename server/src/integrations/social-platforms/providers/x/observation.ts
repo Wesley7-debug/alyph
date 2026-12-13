@@ -9,6 +9,8 @@ import type {
   ReadPostMetricsResult,
   SearchMentionsResult,
 } from "../../platform.types";
+import { env } from "../../../../config/env";
+import { assertPlatformAccess } from "../../../../features/billing/platform-access";
 import { getXAccessTokenForRead } from "../../../../features/social-accounts/x-oauth.service";
 import { HttpError } from "../../../../infrastructure/errors/http-error";
 
@@ -191,6 +193,7 @@ function parseTweet(tweet: XTweet, users: Map<string, XUser>): NormalizedMention
 export async function readXOwnMentions(
   input: ReadOwnMentionsInput,
 ): Promise<SearchMentionsResult> {
+  await assertPlatformAccess(input.userId, "x");
   const access = await getXAccessTokenForRead(input.userId, input.accountId);
   const userId = xUserId(access.account.did);
   const url = new URL(`${X_API}/users/${encodeURIComponent(userId)}/mentions`);
@@ -210,9 +213,12 @@ export async function readXOwnMentions(
   url.searchParams.set("start_time", since.toISOString());
 
   const requested = Number.isFinite(input.maxResults)
-    ? Math.trunc(input.maxResults ?? 100)
-    : 100;
-  const target = Math.min(100, Math.max(5, requested));
+    ? Math.trunc(input.maxResults ?? env.X_OBSERVE_MAX_MENTIONS)
+    : env.X_OBSERVE_MAX_MENTIONS;
+  const target = Math.min(
+    env.X_OBSERVE_MAX_MENTIONS,
+    Math.max(5, requested),
+  );
   const tweets = new Map<string, XTweet>();
   const users = new Map<string, XUser>();
   let nextToken: string | null = null;
@@ -329,8 +335,11 @@ function parsePostMetric(tweet: XTweet): NormalizedPostMetric | null {
 export async function readXPostMetrics(
   input: ReadPostMetricsInput,
 ): Promise<ReadPostMetricsResult> {
+  await assertPlatformAccess(input.userId, "x");
   const access = await getXAccessTokenForRead(input.userId, input.accountId);
-  const ids = [...new Set(input.externalPostIds.filter(Boolean))];
+  const ids = [
+    ...new Set(input.externalPostIds.filter(Boolean)),
+  ].slice(0, env.X_METRICS_MAX_POSTS);
   const metrics: NormalizedPostMetric[] = [];
   let impressionsUnavailable = false;
 
@@ -408,6 +417,7 @@ export async function readXPostMetrics(
 export async function readXAccountMetrics(
   input: ReadAccountMetricsInput,
 ): Promise<ReadAccountMetricsResult> {
+  await assertPlatformAccess(input.userId, "x");
   const access = await getXAccessTokenForRead(input.userId, input.accountId);
   const userId = xUserId(access.account.did);
   const url = new URL(`${X_API}/users/${encodeURIComponent(userId)}`);

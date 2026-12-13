@@ -9,6 +9,7 @@ import type {
 import { env } from "../../config/env";
 import { HttpError } from "../../infrastructure/errors/http-error";
 import { assertBillingLimit } from "../billing/billing.service";
+import { assertPlatformAccess } from "../billing/platform-access";
 import { logger } from "../../infrastructure/logging/logger";
 import { hasAnyScope } from "../../infrastructure/security/oauth-scopes";
 import { prisma } from "../../infrastructure/database/prisma";
@@ -509,6 +510,7 @@ export async function getXAccessTokenForRead(
 export async function createXAuthorization(
   userId: string,
 ): Promise<XConnectResponse> {
+  await assertPlatformAccess(userId, "x");
   const configValue = config();
   const state = base64Url(randomBytes(32));
   const verifier = base64Url(randomBytes(48));

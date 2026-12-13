@@ -63,13 +63,13 @@ const fakeStrategy = JSON.stringify({
     "A focused two-post week that introduces the product and shares one practical insight.",
   objectives: ["Introduce the core offer", "Start a useful conversation"],
   pillars: ["Product", "Insight"],
-  platforms: ["x", "bluesky"],
+  platforms: ["bluesky"],
   recommendedFrequency: 2,
   slots: [
     {
       dayOfWeek: 1,
       time: "10:00",
-      platform: "x",
+      platform: "bluesky",
       pillar: "Product",
       objective: "Explain the core offer",
       topic: "A calmer way to plan social",
@@ -212,7 +212,8 @@ async function main() {
     const strategy = await generateStrategy(userId, {
       weekOf: nextMondayDateKey("UTC"),
       postsPerWeek: 2,
-      platforms: ["x", "bluesky"],
+      // The smoke user is not on Pro, so X is intentionally unavailable.
+      platforms: ["bluesky"],
     });
 
     assert.equal(strategy.slots.length, 2);
@@ -260,8 +261,8 @@ async function main() {
     assert.equal(posts.length, 2);
     assert(posts.every((post) => post.status === "SCHEDULED"));
     assert(
-      posts.every((post) => post.publications.length === 2),
-      "each post should be delivered to both publish-enabled accounts",
+      posts.every((post) => post.publications.length === 1),
+      "each post should be delivered to the connected Bluesky account; X stays Pro-only",
     );
     assert(posts.some((post) => post.mediaAttachments.length === 1));
 

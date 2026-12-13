@@ -1,6 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { Request, RequestHandler } from "express";
-import type { KeepAlivePingResponse } from "@alyph/shared";
 import { env } from "../../config/env";
 import { HttpError } from "../../infrastructure/errors/http-error";
 import { logger } from "../../infrastructure/logging/logger";
@@ -48,11 +47,12 @@ export const getHealth: RequestHandler = (_req, res) => {
 };
 
 /**
- * External scheduler endpoint. It stays deliberately small: one insert and a
- * response. Worker verification runs immediately afterwards, off the request
- * path, so a slow database cannot make the keep-alive request time out.
+ * External scheduler endpoint. It returns a deliberately tiny body before any
+ * database work so cron providers with strict response-size limits never
+ * disable the job. The ping record and worker verification happen afterwards,
+ * off the request path.
  */
-export const getKeepAlive: RequestHandler = async (req, res) => {
+export const getKeepAlive: RequestHandler = (req, res) => {
   if (!env.KEEP_ALIVE_TOKEN) {
     throw new HttpError(
       503,
@@ -72,28 +72,40 @@ export const getKeepAlive: RequestHandler = async (req, res) => {
   }
 
   const startedAt = Date.now();
-  const ping = await recordKeepAlivePing({
-    source: "external",
-    responseMs: Date.now() - startedAt,
-    userAgent: req.get("user-agent") ?? null,
-    ipHash: hashIp(req.ip ?? req.socket.remoteAddress),
-  });
-
-  const body: KeepAlivePingResponse = {
-    status: "ok",
-    service: "alyph-api",
-    timestamp: ping.receivedAt.toISOString(),
-    pingId: ping.id,
-    uptimeSeconds: Math.round(process.uptime()),
-  };
+  const userAgent = req.get("user-agent") ?? null;
+  const ipHash = hashIp(req.ip ?? req.socket.remoteAddress);
 
   res.setHeader("Cache-Control", "no-store");
-  res.json(body);
+  res.status(200).type("text/plain").send("ok");
 
   setImmediate(() => {
-    void verifyKeepAliveWorkers(ping.id);
+    void recordAndVerifyKeepAlive({
+      startedAt,
+      userAgent,
+      ipHash,
+    });
   });
 };
+
+async function recordAndVerifyKeepAlive(input: {
+  startedAt: number;
+  userAgent: string | null;
+  ipHash: string | null;
+}): Promise<void> {
+  try {
+    const ping = await recordKeepAlivePing({
+      source: "external",
+      responseMs: Date.now() - input.startedAt,
+      userAgent: input.userAgent,
+      ipHash: input.ipHash,
+    });
+    await verifyKeepAliveWorkers(ping.id);
+  } catch (error) {
+    log.warn("Keep-alive ping could not be recorded", {
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
 
 /**
  * Runs after the ping response: verify durable worker heartbeats and restart

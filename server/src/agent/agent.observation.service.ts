@@ -1,10 +1,12 @@
 import type { Prisma } from "@prisma/client";
 import type { Platform } from "@alyph/shared";
 import { PLATFORMS } from "@alyph/shared";
+import { env } from "../config/env";
 import { prisma } from "../infrastructure/database/prisma";
 import { logger } from "../infrastructure/logging/logger";
 import { getSocialProvider } from "../integrations/social-platforms/platform.registry";
 import { resolveAccountCapabilities } from "../integrations/social-platforms/platform.capabilities";
+import { isPlatformAllowedForPlan } from "../features/billing/platform-access";
 import { getOrCreateAgentPolicy } from "./agent.policy";
 import {
   readMetricState,
@@ -110,6 +112,14 @@ export async function observeBrand(
   const metricState: AgentMetricState = readMetricState(policy.metrics);
   const observations = new Map<string, AgentObservationSnapshot>();
   const knownObservationKeys = await loadRecentObservationKeys(brandId, now);
+  const lastXObservedAt = metricState.platformsObservedAt.x;
+  const lastXObservedAtMs = lastXObservedAt
+    ? Date.parse(lastXObservedAt)
+    : Number.NaN;
+  const xObservationDue =
+    !Number.isFinite(lastXObservedAtMs) ||
+    now.getTime() - lastXObservedAtMs >=
+      env.X_OBSERVE_INTERVAL_MINUTES * 60_000 * 0.9;
 
   const accounts = await prisma.socialAccount.findMany({
     where: { userId, status: "CONNECTED" },
@@ -117,6 +127,9 @@ export async function observeBrand(
   });
 
   stats.accounts = accounts.length;
+  const xPlanAllowed = accounts.some((account) => account.platform === "x")
+    ? await isPlatformAllowedForPlan(userId, "x")
+    : true;
 
   if (accounts.length === 0) {
     await prisma.agentPolicy.update({
@@ -154,7 +167,17 @@ export async function observeBrand(
       continue;
     }
 
+    // X is billed per read and is Pro-only. Skip its paid calls until the slow
+    // X cursor is due; Bluesky keeps the user's normal observation cadence.
+    if (platform === "x" && (!xPlanAllowed || !xObservationDue)) {
+      continue;
+    }
+
     const capabilities = resolveAccountCapabilities(account);
+    const mentionLimit =
+      platform === "x" ? env.X_OBSERVE_MAX_MENTIONS : MAX_MENTIONS_PER_ACCOUNT;
+    const postLimit =
+      platform === "x" ? env.X_OBSERVE_MAX_POSTS : MAX_POSTS_PER_ACCOUNT;
     let observed = false;
 
     if (capabilities.canReadMentions && provider.readOwnMentions) {
@@ -163,7 +186,7 @@ export async function observeBrand(
           userId,
           accountId: account.id,
           since: earliest,
-          maxResults: MAX_MENTIONS_PER_ACCOUNT,
+          maxResults: mentionLimit,
         });
 
         stats.mentions += result.mentions.length;
@@ -238,7 +261,7 @@ export async function observeBrand(
             post: { select: { body: true } },
           },
           orderBy: { publishedAt: "desc" },
-          take: MAX_POSTS_PER_ACCOUNT,
+          take: postLimit,
         });
 
         const publicationByExternalId = new Map<
@@ -363,6 +386,9 @@ export async function observeBrand(
       }
     }
 
+    if (platform === "x") {
+      metricState.platformsObservedAt.x = now.toISOString();
+    }
     if (observed) stats.accountsObserved += 1;
   }
 

@@ -4,6 +4,7 @@ import { PLATFORMS } from "@alyph/shared";
 import { hasAnyScope } from "../../infrastructure/security/oauth-scopes";
 import { prisma } from "../../infrastructure/database/prisma";
 import { getSocialProvider } from "../../integrations/social-platforms/platform.registry";
+import { isPlatformAllowedForPlan } from "../billing/platform-access";
 import {
   toSocialAccountStatus,
   toSocialAccountSummary,
@@ -41,6 +42,7 @@ function publishCapability(
     allowPublishing: boolean;
   },
   hasSession: boolean,
+  xPlanAllowed: boolean,
 ): { canPublish: boolean; publishUnavailableReason: string | null } {
   const platform = platformOf(account.platform);
   const label = labelOf(account.platform);
@@ -50,6 +52,13 @@ function publishCapability(
     return {
       canPublish: false,
       publishUnavailableReason: `Publishing to ${label} is not available yet.`,
+    };
+  }
+
+  if (platform === "x" && !xPlanAllowed) {
+    return {
+      canPublish: false,
+      publishUnavailableReason: "X publishing is available on the Pro plan.",
     };
   }
 
@@ -121,10 +130,14 @@ export async function getSocialAccountPublishStates(
 
   if (accounts.length === 0) return new Map();
 
-  const sessions = await prisma.oAuthSession.findMany({
-    where: { did: { in: accounts.map((account) => account.did) } },
-    select: { did: true },
-  });
+  const hasX = accounts.some((account) => account.platform === "x");
+  const [sessions, xPlanAllowed] = await Promise.all([
+    prisma.oAuthSession.findMany({
+      where: { did: { in: accounts.map((account) => account.did) } },
+      select: { did: true },
+    }),
+    hasX ? isPlatformAllowedForPlan(userId, "x") : Promise.resolve(true),
+  ]);
   const sessionDids = new Set(sessions.map((session) => session.did));
 
   return new Map(
@@ -132,7 +145,11 @@ export async function getSocialAccountPublishStates(
       account.id,
       {
         account,
-        ...publishCapability(account, sessionDids.has(account.did)),
+        ...publishCapability(
+          account,
+          sessionDids.has(account.did),
+          xPlanAllowed,
+        ),
       },
     ]),
   );
@@ -148,10 +165,14 @@ export async function listSocialAccounts(
 
   if (accounts.length === 0) return [];
 
-  const sessions = await prisma.oAuthSession.findMany({
-    where: { did: { in: accounts.map((account) => account.did) } },
-    select: { did: true },
-  });
+  const hasX = accounts.some((account) => account.platform === "x");
+  const [sessions, xPlanAllowed] = await Promise.all([
+    prisma.oAuthSession.findMany({
+      where: { did: { in: accounts.map((account) => account.did) } },
+      select: { did: true },
+    }),
+    hasX ? isPlatformAllowedForPlan(userId, "x") : Promise.resolve(true),
+  ]);
   const sessionDids = new Set(sessions.map((session) => session.did));
 
   return accounts
@@ -167,7 +188,11 @@ export async function listSocialAccounts(
     .map((account) =>
       toSocialAccountSummary(
         account,
-        publishCapability(account, sessionDids.has(account.did)),
+        publishCapability(
+          account,
+          sessionDids.has(account.did),
+          xPlanAllowed,
+        ),
       ),
     );
 }

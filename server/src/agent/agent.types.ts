@@ -85,6 +85,8 @@ export interface AgentMetricState {
   posts: Record<string, AgentPostMetricSample>;
   accounts: Record<string, AgentAccountMetricSample>;
   snapshots: Record<string, Record<string, unknown>>;
+  /** Last time a platform's paid/observation APIs were actually attempted. */
+  platformsObservedAt: Record<string, string>;
 }
 
 export interface AgentMemoryEntry {

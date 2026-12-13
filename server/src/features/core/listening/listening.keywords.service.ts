@@ -234,17 +234,26 @@ export async function updateKeyword(
       where: { id: existing.id },
       data: {
         ...(input.value !== undefined
-          ? { value, normalizedValue: normalizeKeyword(value), lastSyncedAt: null }
+          ? {
+              value,
+              normalizedValue: normalizeKeyword(value),
+              lastSyncedAt: null,
+              lastXSyncedAt: null,
+            }
           : {}),
         ...(input.kind !== undefined ? { kind } : {}),
         ...(input.platforms !== undefined
-          ? { platforms: input.platforms, lastSyncedAt: null }
+          ? {
+              platforms: input.platforms,
+              lastSyncedAt: null,
+              lastXSyncedAt: null,
+            }
           : {}),
         ...(input.isActive !== undefined
           ? {
               isActive: input.isActive,
               ...(input.isActive && !existing.isActive
-                ? { lastSyncedAt: null }
+                ? { lastSyncedAt: null, lastXSyncedAt: null }
                 : {}),
             }
           : {}),
@@ -335,7 +344,7 @@ export async function replaceKeywords(
         if (row.value !== value) {
           await tx.listeningKeyword.update({
             where: { id: row.id },
-            data: { value, lastSyncedAt: null },
+            data: { value, lastSyncedAt: null, lastXSyncedAt: null },
           });
         }
       } else {

@@ -1,5 +1,6 @@
 import type { SocialAccount } from "@prisma/client";
 import { platformTextLength } from "@alyph/shared";
+import { assertPlatformAccess } from "../../../../features/billing/platform-access";
 import { getXAccessToken } from "../../../../features/social-accounts/x-oauth.service";
 import { hasAnyScope } from "../../../../infrastructure/security/oauth-scopes";
 import { prisma } from "../../../../infrastructure/database/prisma";
@@ -77,6 +78,7 @@ async function loadAccount(input: ReplyToMentionInput): Promise<SocialAccount> {
 export async function replyToXMention(
   input: ReplyToMentionInput,
 ): Promise<ReplyToMentionResult> {
+  await assertPlatformAccess(input.userId, "x");
   const account = await loadAccount(input);
 
   if (!input.text.trim()) {

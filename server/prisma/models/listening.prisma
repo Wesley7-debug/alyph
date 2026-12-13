@@ -25,6 +25,9 @@ model ListeningKeyword {
   platforms String[] @default([])
 
   lastSyncedAt DateTime?
+  /// X is billed per request, so it has its own slower cursor and schedule.
+  /// Keeping it separate prevents a fast Bluesky sync from hiding older X posts.
+  lastXSyncedAt DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

@@ -4,6 +4,7 @@ import { HttpError } from "../../../../infrastructure/errors/http-error";
 import { logger } from "../../../../infrastructure/logging/logger";
 import { hasAnyScope } from "../../../../infrastructure/security/oauth-scopes";
 import { prisma } from "../../../../infrastructure/database/prisma";
+import { assertPlatformAccess } from "../../../../features/billing/platform-access";
 import { getXAccessToken } from "../../../../features/social-accounts/x-oauth.service";
 import { PublishError } from "../../platform.errors";
 import type {
@@ -434,6 +435,7 @@ async function uploadMedia(
 export async function publishToX(
   input: PublishInput,
 ): Promise<PublishResult> {
+  await assertPlatformAccess(input.userId, "x");
   const account = await loadAccount(input);
 
   let access;

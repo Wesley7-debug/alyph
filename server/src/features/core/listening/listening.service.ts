@@ -576,7 +576,10 @@ export async function syncMentions(
       keywordLimit: input.keywordLimit,
     });
     const stored = await storeMentions(userId, brand.id, search.matches);
-    await markKeywordsSynced(search.searchedKeywordIds);
+    await markKeywordsSynced(
+      search.searchedKeywordIds,
+      search.searchedXKeywordIds,
+    );
 
     const analysis: AnalyzeMentionsResult =
       input.analyze === false

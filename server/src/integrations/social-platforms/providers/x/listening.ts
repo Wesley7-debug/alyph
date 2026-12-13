@@ -3,6 +3,8 @@ import type {
   SearchMentionsInput,
   SearchMentionsResult,
 } from "../../platform.types";
+import { env } from "../../../../config/env";
+import { assertPlatformAccess } from "../../../../features/billing/platform-access";
 import { getXAccessTokenForRead } from "../../../../features/social-accounts/x-oauth.service";
 import { HttpError } from "../../../../infrastructure/errors/http-error";
 
@@ -74,6 +76,7 @@ function searchQuery(keyword: string): string {
 export async function searchXMentions(
   input: SearchMentionsInput,
 ): Promise<SearchMentionsResult> {
+  await assertPlatformAccess(input.userId, "x");
   const access = await getXAccessTokenForRead(input.userId);
   const url = new URL(X_SEARCH_URL);
   url.searchParams.set("query", searchQuery(input.keyword));
@@ -92,8 +95,11 @@ export async function searchXMentions(
 
   const requested = Number.isFinite(input.maxResults)
     ? Math.trunc(input.maxResults)
-    : 100;
-  const target = Math.min(500, Math.max(1, requested));
+    : env.X_LISTENING_MAX_RESULTS;
+  const target = Math.min(
+    env.X_LISTENING_MAX_RESULTS,
+    Math.max(1, requested),
+  );
   const tweets = new Map<string, XTweet>();
   const users = new Map<string, XUser>();
   let nextToken: string | null = null;

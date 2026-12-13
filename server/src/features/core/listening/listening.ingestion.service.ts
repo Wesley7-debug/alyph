@@ -5,6 +5,7 @@ import type {
   Platform,
 } from "@alyph/shared";
 import { PLATFORMS } from "@alyph/shared";
+import { env } from "../../../config/env";
 import { prisma } from "../../../infrastructure/database/prisma";
 import { logger } from "../../../infrastructure/logging/logger";
 import { hasAnyScope } from "../../../infrastructure/security/oauth-scopes";
@@ -12,6 +13,7 @@ import { getSocialProvider } from "../../../integrations/social-platforms/platfo
 import type { NormalizedMention } from "../../../integrations/social-platforms/platform.types";
 import { HttpError } from "../../../infrastructure/errors/http-error";
 import { getPlatformCapabilities as getDeclaredPlatformCapabilities } from "../../../integrations/social-platforms/platform.capabilities";
+import { isPlatformAllowedForPlan } from "../../billing/platform-access";
 
 const log = logger.child({ module: "listening.ingestion" });
 const RESULTS_PER_KEYWORD = 250;
@@ -64,8 +66,15 @@ export async function getPlatformCapabilities(
   ];
 
   const x = accounts.find((account) => account.platform === "x");
+  const xPlanAllowed = await isPlatformAllowedForPlan(userId, "x");
 
-  if (!x) {
+  if (!xPlanAllowed) {
+    result.push({
+      platform: "x",
+      available: false,
+      reason: "X monitoring is available on the Pro plan.",
+    });
+  } else if (!x) {
     result.push({
       platform: "x",
       available: false,
@@ -114,9 +123,30 @@ function platformRequested(
   return keyword.platforms.length === 0 || keyword.platforms.includes(platform);
 }
 
-function sinceForKeyword(keyword: ListeningKeyword): Date {
-  const fallback = Date.now() - 7 * 24 * 60 * 60 * 1000;
-  return keyword.lastSyncedAt ?? new Date(fallback);
+function fallbackSince(): Date {
+  return new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+}
+
+function xSearchDue(keyword: ListeningKeyword, now: Date): boolean {
+  if (!keyword.lastXSyncedAt) return true;
+  return (
+    now.getTime() - keyword.lastXSyncedAt.getTime() >=
+    env.X_LISTENING_INTERVAL_MINUTES * 60_000 * 0.9
+  );
+}
+
+function sinceForPlatform(
+  keyword: ListeningKeyword,
+  platform: Platform,
+): Date {
+  // X has a separate cursor because it is searched on a slower schedule. If it
+  // has never been searched, cover its full recent window instead of reusing a
+  // Bluesky cursor that may have advanced while X was intentionally skipped.
+  if (platform === "x") {
+    return keyword.lastXSyncedAt ?? fallbackSince();
+  }
+
+  return keyword.lastSyncedAt ?? fallbackSince();
 }
 
 /**
@@ -132,6 +162,7 @@ export async function searchMentions(
   matches: IngestedMatch[];
   platformResults: ListeningPlatformResult[];
   searchedKeywordIds: string[];
+  searchedXKeywordIds: string[];
   errors: Array<{ platform?: string; keyword?: string; message: string }>;
 }> {
   const capabilities = await getPlatformCapabilities(userId);
@@ -152,24 +183,36 @@ export async function searchMentions(
   const errors: Array<{ platform?: string; keyword?: string; message: string }> =
     [];
   const searchedKeywordIds: string[] = [];
+  const searchedXKeywordIds: string[] = [];
+  let xSearchAttempts = 0;
   const selected = keywords
     .filter((keyword) => keyword.isActive)
     .slice(0, options.keywordLimit ?? keywords.length);
   const deduped = new Map<string, IngestedMatch>();
 
   for (const keyword of selected) {
-    const requestedPlatforms = PLATFORMS.filter((platform) =>
-      platformRequested(keyword, platform),
+    const now = new Date();
+    const xCapability = capabilityByPlatform.get("x");
+    // X runs only one keyword per sweep (by default) and only when its own slow
+    // cursor is due. Excluded X work is not treated as a missing platform, so it
+    // does not block the keyword's Bluesky cursor or starve other keywords.
+    const includeX =
+      xCapability?.available === true &&
+      xSearchDue(keyword, now) &&
+      xSearchAttempts < env.X_LISTENING_MAX_KEYWORDS;
+    const requestedPlatforms = PLATFORMS.filter(
+      (platform) =>
+        platformRequested(keyword, platform) &&
+        (platform !== "x" || includeX),
     );
     const platforms = requestedPlatforms.filter(
       (platform) => capabilityByPlatform.get(platform)?.available === true,
     );
-    // lastSyncedAt is a keyword-wide cursor. Advance it only if every
-    // requested platform was available and searched successfully; otherwise a
-    // successful search on one platform could hide missed results on another.
-    let succeeded =
-      requestedPlatforms.length > 0 &&
-      platforms.length === requestedPlatforms.length;
+    // lastSyncedAt is a keyword-wide public cursor. Advance it only if every
+    // non-deferred platform was available and searched successfully; otherwise
+    // a successful search on one platform could hide missed results on another.
+    let succeeded = platforms.length === requestedPlatforms.length;
+    let searchedX = false;
 
     for (const platform of platforms) {
       const provider = getSocialProvider(platform);
@@ -186,14 +229,16 @@ export async function searchMentions(
         continue;
       }
 
+      if (platform === "x") xSearchAttempts += 1;
+
       try {
         const result = await provider.searchMentions({
           userId,
           keyword: keyword.value,
           maxResults: RESULTS_PER_KEYWORD,
-          since: sinceForKeyword(keyword),
+          since: sinceForPlatform(keyword, platform),
         });
-        succeeded = true;
+        if (platform === "x") searchedX = true;
 
         const platformResult = platformResults.get(platform);
         if (platformResult) {
@@ -260,12 +305,14 @@ export async function searchMentions(
     }
 
     if (succeeded) searchedKeywordIds.push(keyword.id);
+    if (searchedX) searchedXKeywordIds.push(keyword.id);
   }
 
   return {
     matches: [...deduped.values()],
     platformResults: [...platformResults.values()],
     searchedKeywordIds,
+    searchedXKeywordIds,
     errors,
   };
 }
@@ -357,12 +404,23 @@ export async function storeMentions(
   return { created, updated, skipped, mentions };
 }
 
-export async function markKeywordsSynced(keywordIds: string[]): Promise<void> {
-  if (keywordIds.length === 0) return;
-  await prisma.listeningKeyword.updateMany({
-    where: { id: { in: keywordIds } },
-    data: { lastSyncedAt: new Date() },
-  });
+export async function markKeywordsSynced(
+  keywordIds: string[],
+  xKeywordIds: string[] = [],
+): Promise<void> {
+  const now = new Date();
+  if (keywordIds.length > 0) {
+    await prisma.listeningKeyword.updateMany({
+      where: { id: { in: keywordIds } },
+      data: { lastSyncedAt: now },
+    });
+  }
+  if (xKeywordIds.length > 0) {
+    await prisma.listeningKeyword.updateMany({
+      where: { id: { in: xKeywordIds } },
+      data: { lastXSyncedAt: now },
+    });
+  }
 }
 
 export async function createSyncRun(
