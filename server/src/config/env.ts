@@ -525,6 +525,19 @@ for (const email of freeAccessEmails) {
   }
 }
 
+/** Email allowlist for dashboard and API administrator access. */
+const adminEmails = (process.env.ADMIN_EMAILS ?? "")
+  .split(",")
+  .map((email) => email.trim().toLowerCase())
+  .filter(Boolean);
+
+for (const email of adminEmails) {
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    console.error(`ADMIN_EMAILS contains an invalid email: ${email}`);
+    process.exit(1);
+  }
+}
+
 const freeAccessUntilRaw = process.env.FREE_ACCESS_UNTIL?.trim() || null;
 let freeAccessUntil: Date | null = null;
 
@@ -606,6 +619,7 @@ export const env = {
   POLAR_PRO_PRODUCT_ID: process.env.POLAR_PRO_PRODUCT_ID?.trim() || null,
   POLAR_SERVER: polarServer as "sandbox" | "production",
   FREE_ACCESS_EMAILS: freeAccessEmails,
+  ADMIN_EMAILS: adminEmails,
   FREE_ACCESS_UNTIL: freeAccessUntil,
   FREE_ACCESS_PLAN: freeAccessPlanRaw as "monthly" | "pro",
   isProd,

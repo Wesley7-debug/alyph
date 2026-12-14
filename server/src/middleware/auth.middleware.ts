@@ -3,6 +3,7 @@ import { HttpError } from "../infrastructure/errors/http-error";
 import { verifyNeonAuthToken } from "../features/auth/neon-auth.service";
 import { toAuthUser } from "../features/auth/auth.serializer";
 import { syncNeonUser } from "../features/auth/auth.service";
+import { env } from "../config/env";
 
 function readBearerToken(header: string | undefined): string {
   if (!header?.startsWith("Bearer ")) {
@@ -46,7 +47,10 @@ export const requireAuth: RequestHandler = async (req, _res, next) => {
 
 /** Admin-only routes. Must run after `requireAuth`. */
 export const requireAdmin: RequestHandler = (req, _res, next) => {
-  if (!req.user?.isAdmin) {
+  if (
+    !req.user ||
+    !env.ADMIN_EMAILS.includes(req.user.email.toLowerCase())
+  ) {
     next(
       new HttpError(
         403,

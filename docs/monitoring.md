@@ -95,21 +95,15 @@ The dashboard is available at:
 /dashboard/admin/monitoring
 ```
 
-It is visible in navigation only when `User.isAdmin` is true. The API enforces
-the same rule with `requireAdmin`, so hiding the link is not the security
-boundary.
+It is visible in navigation only for addresses in the server's `ADMIN_EMAILS`
+allowlist. The API checks the same allowlist with `requireAdmin`, so hiding the
+link is not the security boundary. `ADMIN_EMAILS` is a comma-separated list of
+verified email addresses; matching is case-insensitive. Keep this separate from
+`FREE_ACCESS_EMAILS`, which controls billing access.
 
-To promote an existing account, run one of the following after signing in once:
-
-```sql
-UPDATE "User" SET "isAdmin" = true WHERE email = 'you@example.com';
-```
-
-Or use Prisma Studio from `server/`:
-
-```bash
-npm run db:studio
-```
+Set `ADMIN_EMAILS` on the API deployment and restart it. The local development
+environment in `server/.env` is configured with the two existing addresses.
+The dashboard path remains `/dashboard/admin/monitoring`.
 
 The admin page auto-refreshes every 15 seconds and includes a manual
 **Run health check** button.
