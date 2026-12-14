@@ -1,11 +1,5 @@
 import { create } from "zustand";
 import type { AuthResponse, AuthUser } from "@alyph/shared";
-import {
-  authCallbackUrl,
-  authClient,
-  authSignIn,
-  getNeonSessionToken,
-} from "../lib/auth-client";
 import { api, setAuthToken, setAuthTokenProvider } from "../lib/api";
 import { queryStore } from "./query";
 
@@ -26,6 +20,7 @@ function errorMessage(error: unknown, fallback: string): string {
 }
 
 async function loadSession(): Promise<boolean> {
+  const { getNeonSessionToken } = await import("../lib/auth-client");
   const token = await getNeonSessionToken();
 
   if (!token) {
@@ -79,6 +74,7 @@ export const useAuthStore = create<AuthStore>((set) => ({
   },
 
   requestMagicLink: async (email) => {
+    const { authCallbackUrl, authSignIn } = await import("../lib/auth-client");
     const { error } = await authSignIn.magicLink({
       email,
       callbackURL: authCallbackUrl,
@@ -92,6 +88,7 @@ export const useAuthStore = create<AuthStore>((set) => ({
   },
 
   signInWithGoogle: async () => {
+    const { authCallbackUrl, authClient } = await import("../lib/auth-client");
     const { error } = await authClient.signIn.social({
       provider: "google",
       callbackURL: authCallbackUrl,
@@ -125,6 +122,7 @@ export const useAuthStore = create<AuthStore>((set) => ({
 
   logout: async () => {
     try {
+      const { authClient } = await import("../lib/auth-client");
       await authClient.signOut();
     } catch {
       // The local session is cleared even if Neon is temporarily unreachable.
@@ -152,6 +150,7 @@ export const useAuthStore = create<AuthStore>((set) => ({
  * `getSession()` refreshes the token when it is close to expiry.
  */
 setAuthTokenProvider(async () => {
+  const { getNeonSessionToken } = await import("../lib/auth-client");
   const token = await getNeonSessionToken();
   setAuthToken(token);
   return token;

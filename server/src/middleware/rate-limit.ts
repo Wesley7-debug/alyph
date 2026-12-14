@@ -8,6 +8,7 @@ interface Bucket {
 
 const buckets = new Map<string, Bucket>();
 let requestCount = 0;
+const MAX_BUCKETS = 20_000;
 
 function pruneExpired(now: number): void {
   for (const [key, bucket] of buckets) {
@@ -42,6 +43,17 @@ export function rateLimit(options: {
     const current = buckets.get(key);
 
     if (!current || current.resetAt <= now) {
+      if (buckets.size >= MAX_BUCKETS) {
+        pruneExpired(now);
+
+        // Keep attacker-controlled identities from growing the process map
+        // without bound. Map insertion order evicts the oldest live window.
+        if (buckets.size >= MAX_BUCKETS) {
+          const oldestKey = buckets.keys().next().value;
+          if (oldestKey !== undefined) buckets.delete(oldestKey);
+        }
+      }
+
       buckets.set(key, { count: 1, resetAt: now + options.windowMs });
       next();
       return;
